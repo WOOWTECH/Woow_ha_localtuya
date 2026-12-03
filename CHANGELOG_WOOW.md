@@ -1,7 +1,31 @@
+## 2026-12-03 — Relay validation fixes
+
+- Use a collapsed advanced section in the first gateway form; newer HA versions always enable the deprecated advanced-options property. The legacy cloud path remains available without dummy gateway inputs.
+- Redact verification tags embedded in gateway/device names and discovery data from diagnostics, without changing the stored configuration.
+- Reject a session handshake whose nonce HMAC does not match; do not log session keys. Relay onboarding on protocol 3.3 requires a decryptable status reply in addition to a heartbeat.
+- Use the display name 渥屋家庭 woowtech home in HACS and HA translations; keep the integration domain `localtuya`.
+
 # WoowTech 修改紀錄
 
 基礎：[xZetsubou/hass-localtuya](https://github.com/xZetsubou/hass-localtuya) 2026.07.0，commit `5eb1939`（2026-09-25）。
 以下是本倉庫在這之後的所有修改；每一項的原因與細節都寫在對應提交的說明中。
+
+## Unreleased
+
+### 中繼模式：不再需要雲端專案的 Access ID／Secret（新設定的預設）
+- 新設定改走「金鑰代送站」（Cloudflare Worker，`https://home-keys.woowtech.io`）：HA 對每台網關只送出網關裝置 ID、渥屋家庭 App 的擁有者帳號和名稱標籤，代送站即時向雲端核對，通過才回傳那一台網關的金鑰、子設備清單和資料點規格。不需要登入或配對碼；中繼模式的設定畫面沒有 Access ID／Access Secret／資料中心欄位。
+- 名稱標籤是安裝人員產生的 12 碼隨機英數字，在 App 加在網關名稱後面（`原名稱 #標籤`）。在 App 再改一次名稱，舊標籤立刻失效。
+- 一台 HA 可以接多台網關，每台各有一組資料（網關裝置 ID、帳號、標籤、區網 IP）。
+- 區網 IP 不會送給代送站，只用於 HA 端：連到該 IP 的 6668 埠，網關必須以同一個裝置 ID 回應、並能用代送站回傳的金鑰正常通訊；也用來分辨多台網關。
+- 設定資料新增 `cloud_mode: "relay"`、`relay_url`、`gateways`。帳號、標籤和金鑰視為敏感資料：不寫入日誌、診斷資料中遮蔽。代送站網址有內建預設值，可在進階選項覆寫。
+- 已經填過雲端專案金鑰的既有安裝繼續走原本的路徑，不受影響。
+
+### 名稱
+- 顯示名稱改為「渥屋家庭 woowtech home (LocalTuya)」（`manifest.json` 的 `name`）。domain 維持 `localtuya`（改 domain 會讓既有安裝失聯），版本號不變。
+
+### 文件與安裝人員頁
+- 新增 `installer-page/index.html`：單一檔案、離線可用、不需登入，在瀏覽器內以 `crypto.getRandomValues` 產生標籤，並說明 App 改名、HA 要填的 4 樣資料、多台網關、標籤外流的處理與隱私說明。
+- README 與 `documentation/docs/usage/relay_mode.md` 新增繁體中文說明；`cloud_api.md`、`installation.md`、`index.md` 加註舊的雲端金鑰模式與新模式的關係。
 
 ## 2026.7.0+woow.1（2026-09-29）
 

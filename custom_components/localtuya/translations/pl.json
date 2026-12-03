@@ -16,7 +16,7 @@
             "empty_dps": "Połączenie z urządzeniem powiodło się, ale nie znaleziono żadnych punktów danych. Spróbuj ponownie dokonać konfiguracji. Jeśli problem będzie się powtarzał, utwórz nowy problem (w tym dzienniki debugowania)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Konfiguracja konta Cloud API",
                 "description": "Skonfiguruj dane uwierzytelniające używane do łączenia się z API Tuya Cloud.",
                 "data": {
@@ -258,5 +258,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }

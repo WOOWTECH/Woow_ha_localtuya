@@ -1,5 +1,5 @@
 {
-    "title": "LocalTuya",
+    "title": "渥屋家庭 woowtech home",
     "config": {
         "abort": {
             "already_configured": "Tài khoản này đã được cấu hình.",
@@ -17,7 +17,7 @@
             "empty_dps": "Kết nối thiết bị thành công nhưng không tìm thấy datapoint nào. Hãy thử lại. Nếu vẫn lỗi, hãy tạo issue mới (kèm debug log)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Cấu hình tài khoản Cloud API",
                 "description": "Cấu hình thông tin đăng nhập dùng để kết nối Tuya Cloud API.",
                 "data": {

@@ -31,6 +31,81 @@ DISCOVERED = {
 }
 
 
+# Two gateways as RelayCloudApi shapes them: every child carries its gateway's
+# key AND an explicit gateway_id; the gateways themselves have gateway_id None.
+GW2 = "bf00gateway000000002"
+KEY2 = "gatewaylocalkey2"
+
+
+def _relay_child(dev_id, gateway_id, key, node_id, category="dj"):
+    return {
+        "id": dev_id,
+        "name": dev_id,
+        "local_key": key,
+        "node_id": node_id,
+        "category": category,
+        "gateway_id": gateway_id,
+    }
+
+
+RELAY_TWO_GATEWAYS = {
+    GW: {"id": GW, "name": "Hub A", "local_key": KEY, "category": "wg2", "gateway_id": None},
+    GW2: {"id": GW2, "name": "Hub B", "local_key": KEY2, "category": "wg2", "gateway_id": None},
+    "ra1": _relay_child("ra1", GW, KEY, "a4c1000000000a01"),
+    "ra2": _relay_child("ra2", GW, KEY, "a4c1000000000a02", "pir"),
+    "ra_ir": _relay_child("ra_ir", GW, KEY, "ir0a", "infrared_tv"),
+    # Explicit id wins over a stale key.
+    "ra_stale": _relay_child("ra_stale", GW, "oldkey0000000000", "a4c1000000000a03"),
+    "rb1": _relay_child("rb1", GW2, KEY2, "a4c1000000000b01"),
+    "rb_ir": _relay_child("rb_ir", GW2, KEY2, "ir0b", "infrared_ac"),
+    # Same key as gateway A but explicitly gateway B's: B's child, never A's.
+    "rb_samekey": _relay_child("rb_samekey", GW2, KEY, "a4c1000000000b02"),
+}
+
+
+def test_two_relay_gateways_split_their_children_exactly():
+    a = gateway_children(GW, RELAY_TWO_GATEWAYS)
+    b = gateway_children(GW2, RELAY_TWO_GATEWAYS)
+
+    assert set(a) == {"ra1", "ra2", "ra_stale"}
+    assert set(b) == {"rb1", "rb_samekey"}
+    assert not set(a) & set(b)
+    # Infrared remotes are never children, and a gateway is never anyone's child.
+    assert not {"ra_ir", "rb_ir", GW, GW2} & (set(a) | set(b))
+
+
+def test_explicit_gateway_id_wins_over_a_matching_key():
+    """A child that points at gateway B while its key equals gateway A's."""
+    assert "rb_samekey" not in gateway_children(GW, RELAY_TWO_GATEWAYS)
+    assert "rb_samekey" in gateway_children(GW2, RELAY_TWO_GATEWAYS)
+    # ...and the reverse: pointing at A with a key that matches nobody.
+    assert "ra_stale" in gateway_children(GW, RELAY_TWO_GATEWAYS)
+    assert "ra_stale" not in gateway_children(GW2, RELAY_TWO_GATEWAYS)
+
+
+def test_key_match_is_only_the_fallback_for_children_without_gateway_id():
+    devices = dict(RELAY_TWO_GATEWAYS)
+    devices["legacy_b"] = {"id": "legacy_b", "local_key": KEY2, "node_id": "a4c1000000000c01", "category": "dj"}
+    devices["legacy_none"] = _relay_child("legacy_none", None, KEY2, "a4c1000000000c02")
+    devices["orphan"] = {"id": "orphan", "local_key": "nobodykey0000000", "node_id": "a4c1000000000c03"}
+
+    assert {"legacy_b", "legacy_none"} <= set(gateway_children(GW2, devices))
+    for gw_id in (GW, GW2):
+        assert "orphan" not in gateway_children(gw_id, devices)
+    assert not {"legacy_b", "legacy_none"} & set(gateway_children(GW, devices))
+
+
+def test_each_relay_gateway_hands_its_children_its_own_address():
+    disc_a = discovered_from_gateway("192.168.1.50", GW, "3.3", None, gateway_children(GW, RELAY_TWO_GATEWAYS))
+    disc_b = discovered_from_gateway("192.168.1.51", GW2, "3.4", None, gateway_children(GW2, RELAY_TWO_GATEWAYS))
+
+    assert {d["ip"] for d in disc_a.values()} == {"192.168.1.50"}
+    assert {d["gateway_id"] for d in disc_a.values()} == {GW}
+    assert {d["ip"] for d in disc_b.values()} == {"192.168.1.51"}
+    assert {d["gateway_id"] for d in disc_b.values()} == {GW2}
+    assert {d["version"] for d in disc_b.values()} == {"3.4"}
+
+
 def test_find_discovered_by_ip():
     assert find_discovered_by_ip(DISCOVERED, "192.168.1.50")["gwId"] == GW
     assert find_discovered_by_ip(DISCOVERED, "192.168.1.99") is None

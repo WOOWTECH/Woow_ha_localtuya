@@ -16,7 +16,7 @@
             "empty_dps": "A conexão com o dispositivo foi bem-sucedida, mas nenhum ponto de dados foi encontrado. Tente configurar novamente. Se o problema persistir, abra uma nova issue (incluindo os registros de depuração)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Configuração da conta da API de Nuvem",
                 "description": "Configure as credenciais usadas para conectar à API de Nuvem da Tuya.",
                 "data": {
@@ -270,5 +270,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }

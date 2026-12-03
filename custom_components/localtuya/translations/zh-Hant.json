@@ -1,0 +1,130 @@
+{
+    "title": "渥屋家庭 woowtech home",
+    "config": {
+        "abort": {
+            "already_configured": "此帳號已經設定過了。",
+            "relay_already_configured": "渥屋家庭 woowtech home 已經設定過了。要新增網關，請開啟此整合，選「設定」，再選「新增或更新網關」。"
+        },
+        "error": {
+            "verification_failed": "ID、帳號或標籤不符",
+            "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
+            "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
+            "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
+            "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
+            "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
+            "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
+            "no_devices_added": "這個網關沒有可以加入的子設備。{details}\n請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
+            "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
+            "unknown": "發生未知的錯誤。\n{ex}",
+            "cannot_connect": "無法連線到設備。請確認 IP 位址正確後再試。"
+        },
+        "step": {
+            "user": {
+                "title": "渥屋家庭 woowtech home",
+                "description": "進階選項。除非有人給您另一個網址，否則請維持服務網址不變。",
+                "data": {
+                    "relay_url": "金鑰服務網址",
+                    "legacy_cloud": "改用自己的雲端專案帳號（舊式）"
+                }
+            },
+            "gateway": {
+                "title": "新增網關",
+                "description": "請輸入一個渥屋家庭 woowtech home 網關的四項資料。名稱標籤是安裝人員附加在 App 內網關名稱後面的一串代碼，例如「客廳網關 #7Kq9mP2xLd4Z」中的 7Kq9mP2xLd4Z。IP 位址只在這台 Home Assistant 內用來找到網關，不會傳送到金鑰服務。",
+                "data": {
+                    "gateway_id": "網關裝置 ID",
+                    "account": "渥屋家庭 woowtech home App 的擁有者帳號（Email 或手機）",
+                    "tag": "名稱標籤",
+                    "host": "網關在您網路上的 IP 位址"
+                },
+                "sections": {
+                    "advanced": {
+                        "name": "進階設定",
+                        "data": {
+                            "relay_url": "金鑰服務網址",
+                            "legacy_cloud": "改用自己的雲端專案帳號（舊式）"
+                        }
+                    }
+                }
+            },
+            "gateway_added": {
+                "title": "網關已加入",
+                "description": "{gateway}：新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n要再加入另一個網關嗎？",
+                "menu_options": {
+                    "gateway": "再加入另一個網關",
+                    "finish": "完成"
+                }
+            },
+            "legacy_cloud": {
+                "title": "雲端 API 帳號設定（舊式）",
+                "description": "設定連線雲端 API 所用的帳號資料。一般情況請回上一步，使用渥屋家庭 woowtech home 的金鑰服務。",
+                "data": {
+                    "region": "資料中心區域",
+                    "client_id": "Client ID",
+                    "client_secret": "Client Secret",
+                    "user_id": "User ID",
+                    "username": "名稱",
+                    "no_cloud": "停用雲端 API？"
+                }
+            }
+        },
+        "progress": {
+            "onboard_gateway": "正在向金鑰服務與您的網路確認網關，並逐一讀取子設備。子設備很多的網關回應較慢，可能需要數分鐘。"
+        }
+    },
+    "options": {
+        "abort": {
+            "already_configured": "此帳號已經設定過了。"
+        },
+        "error": {
+            "verification_failed": "ID、帳號或標籤不符",
+            "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
+            "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
+            "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
+            "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
+            "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
+            "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
+            "no_devices_added": "這個網關沒有可以加入的子設備。{details}\n請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
+            "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
+            "unknown": "發生未知的錯誤。\n{ex}",
+            "cannot_connect": "無法連線到設備。請確認 IP 位址正確後再試。",
+            "gateway_not_discovered": "這個 IP 沒有任何設備在廣播。請確認 IP，以及 Home Assistant 與網關在同一個網路。",
+            "cloud_required": "這項功能需要先設定雲端 API 帳號。"
+        },
+        "progress": {
+            "onboard_gateway": "正在向金鑰服務與您的網路確認網關，並逐一讀取子設備。子設備很多的網關回應較慢，可能需要數分鐘。"
+        },
+        "step": {
+            "init": {
+                "title": "設定",
+                "description": "請選擇要進行的項目。",
+                "menu_options": {
+                    "add_device": "新增設備",
+                    "edit_device": "重新設定已加入的設備",
+                    "configure_cloud": "管理雲端 API 帳號",
+                    "add_gateway": "以 IP 加入網關及其全部子設備（舊式）",
+                    "add_relay_gateway": "新增或更新網關"
+                }
+            },
+            "add_relay_gateway": {
+                "title": "新增或更新網關",
+                "description": "請輸入一個渥屋家庭 woowtech home 網關的四項資料。名稱標籤是安裝人員附加在 App 內網關名稱後面的一串代碼，例如「客廳網關 #7Kq9mP2xLd4Z」中的 7Kq9mP2xLd4Z。IP 位址只在這台 Home Assistant 內用來找到網關，不會傳送到金鑰服務。輸入已經加入過的網關會更新它的資料：網關重新配對或標籤改變後，請用這裡更新。",
+                "data": {
+                    "gateway_id": "網關裝置 ID",
+                    "account": "渥屋家庭 woowtech home App 的擁有者帳號（Email 或手機）",
+                    "tag": "名稱標籤",
+                    "host": "網關在您網路上的 IP 位址"
+                }
+            },
+            "relay_gateway_confirm": {
+                "title": "儲存網關",
+                "description": "{gateway}：將新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n按「提交」儲存。"
+            }
+        }
+    }
+}

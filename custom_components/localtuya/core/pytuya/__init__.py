@@ -1295,12 +1295,9 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.remote_nonce = payload[:16]
         hmac_check = hmac.new(self.local_key, self.local_nonce, sha256).digest()
 
-        if hmac_check != payload[16:48]:
-            self.debug(
-                "session key negotiation step 2 failed HMAC check! wanted=%r but got=%r",
-                binascii.hexlify(hmac_check),
-                binascii.hexlify(payload[16:48]),
-            )
+        if not hmac.compare_digest(hmac_check, payload[16:48]):
+            self.debug("session key negotiation step 2 failed HMAC check")
+            return False
 
         # self.debug("session local nonce: %r remote nonce: %r", self.local_nonce, self.remote_nonce)
         rkey_hmac = hmac.new(self.local_key, self.remote_nonce, sha256).digest()
@@ -1325,7 +1322,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 self.local_key, use_base64=False, pad=False, iv=iv
             )[12:28]
 
-        self.debug("Session key negotiate success! session key: %r", self.local_key)
+        self.debug("Session key negotiation succeeded")
         return True
 
     # adds protocol header (if needed) and encrypts

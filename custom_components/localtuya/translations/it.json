@@ -16,7 +16,7 @@
             "empty_dps": "Connessione al dispositivo riuscita ma non è stato possibile trovare datapoint. Si prega di riprovare la configurazione. Se il problema persiste, crea una nuova segnalazione (includendo i log di debug)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Configurazione dell'account dell'API cloud",
                 "description": "Configura le credenziali utilizzate per connettersi all'API Cloud di Tuya.",
                 "data": {
@@ -253,5 +253,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }

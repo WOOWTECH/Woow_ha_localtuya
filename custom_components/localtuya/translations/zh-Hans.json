@@ -16,7 +16,7 @@
             "empty_dps": "成功连接到设备，但未找到数据点。请重新设置。如果问题持续存在，欢迎在GitHub创建新issue一起讨论（请记得调试日志）。"
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "云服务API账户配置",
                 "description": "配置用于连接Tuya云服务API的账户信息。",
                 "data": {
@@ -286,5 +286,5 @@
             "onboard_gateway": "正在連線網關並逐一讀取子設備。子設備多的網關回應較慢，這可能需要數分鐘。"
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }

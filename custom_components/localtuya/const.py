@@ -16,6 +16,22 @@ from homeassistant.const import (
 DOMAIN = "localtuya"
 DATA_DISCOVERY = "discovery"
 
+# User-visible product name. The domain above stays `localtuya` on purpose:
+# renaming it would orphan every existing install.
+PRODUCT_NAME = "渥屋家庭 woowtech home"
+
+# Key broker ("relay") mode: the integration asks the broker for a gateway's
+# local key instead of holding a cloud project's Access ID/Secret.
+DEFAULT_RELAY_URL = "https://home-keys.woowtech.io"
+CONF_CLOUD_MODE = "cloud_mode"  # absent or "tuya" = legacy cloud credentials
+CLOUD_MODE_RELAY = "relay"
+CONF_RELAY_URL = "relay_url"
+CONF_GATEWAYS = "gateways"
+CONF_RELAY_ACCOUNT = "account"
+CONF_RELAY_TAG = "tag"
+CONF_LEGACY_CLOUD = "legacy_cloud"
+RELAY_UNIQUE_ID = "woowtech_home_relay"
+
 # Order on priority
 SUPPORTED_PROTOCOL_VERSIONS = ["3.3", "3.1", "3.2", "3.4", "3.5"]
 

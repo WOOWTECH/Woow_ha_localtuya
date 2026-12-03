@@ -7,6 +7,8 @@ Behaviour pinned here, with the evidence it comes from:
 """
 
 import asyncio
+import hashlib
+import hmac
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -26,6 +28,24 @@ from custom_components.localtuya.core.pytuya.cipher import AESCipher
 _REAL_GET_RUNNING_LOOP = asyncio.get_running_loop
 
 LOCAL_KEY = "0123456789abcdef"
+
+
+@pytest.mark.parametrize("version", [3.4, 3.5])
+@pytest.mark.parametrize("valid", [True, False])
+async def test_session_key_requires_the_gateway_nonce_hmac(version, valid):
+    proto = _protocol(version)
+    nonce = b"fedcba9876543210"
+    digest = hmac.new(LOCAL_KEY.encode(), proto.local_nonce, hashlib.sha256).digest()
+    if not valid:
+        digest = bytes([digest[0] ^ 1]) + digest[1:]
+    payload = nonce + digest
+    if version == 3.4:
+        payload = AESCipher(LOCAL_KEY.encode()).encrypt(payload, use_base64=False)
+    reply = pytuya.TuyaMessage(1, pytuya.CMDType.SESS_KEY_NEG_RESP, 0, payload, 0)
+    proto.exchange_quick = AsyncMock(return_value=reply)
+    assert await proto._negotiate_session_key() is valid
+    assert proto.exchange_quick.await_count == (2 if valid else 1)
+    assert (proto.local_key != proto.real_local_key) is valid
 
 
 def _protocol(version):

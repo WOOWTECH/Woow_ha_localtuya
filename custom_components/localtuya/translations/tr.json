@@ -16,7 +16,7 @@
       "empty_dps": "Cihaza bağlantı başarılı oldu ancak veri noktası bulunamadı. Lütfen kurulumu tekrar deneyin. Sorun devam ederse, bir hata bildirimi oluşturun (hata ayıklama günlüklerini dahil ederek)."
     },
     "step": {
-      "user": {
+      "legacy_cloud": {
         "title": "Bulut API hesabı yapılandırması",
         "description": "Tuya Bulut API'sine bağlanmak için kullanılan kimlik bilgilerini yapılandırın.",
         "data": {
@@ -263,5 +263,5 @@
       }
     }
   },
-  "title": "LocalTuya"
+  "title": "渥屋家庭 woowtech home"
 }

@@ -16,7 +16,7 @@
             "empty_dps": "La conexión con el dispositivo se ha realizado correctamente, pero no se han encontrado datapoints. Vuelve a realizar la configuración. Si el problema persiste, crea una nueva incidencia (incluyendo los registros de depuración)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Configuración de la cuenta de la API en la nube",
                 "description": "Configura las credenciales utilizadas para conectarse a la API en la nube de Tuya.",
                 "data": {
@@ -270,5 +270,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }

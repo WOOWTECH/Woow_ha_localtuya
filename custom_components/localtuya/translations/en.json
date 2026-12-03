@@ -2,7 +2,8 @@
     "config": {
         "abort": {
             "already_configured": "This account has already been configured.",
-            "device_updated": "Device configuration has been updated."
+            "device_updated": "Device configuration has been updated.",
+            "relay_already_configured": "渥屋家庭 woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
         },
         "error": {
             "authentication_failed": "Failed to authenticate.\n{msg}",
@@ -13,10 +14,30 @@
             "entity_already_configured": "This entity has already been configured.",
             "address_in_use": "TCP port 6668 (used for discovery) is already in use. Check no other integration is using it.",
             "discovery_failed": "Something failed when discovering devices. See log for details. If problem persists, create a new issue (including debug logs).",
-            "empty_dps": "Connection to device succeeded but no datapoints could be found. Please try set-up again. If problem persists, create a new issue (including debug logs)."
+            "empty_dps": "Connection to device succeeded but no datapoints could be found. Please try set-up again. If problem persists, create a new issue (including debug logs).",
+            "verification_failed": "The ID, account or tag does not match.",
+            "locked": "Too many attempts. Try again in 15 minutes.",
+            "verification_unavailable": "The verification service is temporarily unavailable. Try again later.",
+            "upstream_error": "The cloud service did not answer properly. Try again later.",
+            "network_error": "Cannot reach the key service. Check this Home Assistant's internet connection and the service address.",
+            "invalid_input": "Check the entries: the gateway ID and the tag are letters and digits only (the tag has 12 to 32 characters), and the account is your email or phone number.",
+            "invalid_host": "Enter the gateway's IP address on your network, for example 192.168.1.50.",
+            "invalid_relay_url": "Enter a full web address starting with https://.",
+            "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
+            "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
+            "no_devices_added": "No sub-device could be added from this gateway.{details}\nPress a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
+            "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices."
         },
         "step": {
             "user": {
+                "title": "渥屋家庭 woowtech home",
+                "description": "Advanced options. Leave the service address as it is unless you were given another one.",
+                "data": {
+                    "relay_url": "Key service address",
+                    "legacy_cloud": "Use my own cloud project account instead (legacy)"
+                }
+            },
+            "legacy_cloud": {
                 "title": "Cloud API account configuration",
                 "description": "Configure the credentials used to connect to the Tuya Cloud API.",
                 "data": {
@@ -27,7 +48,37 @@
                     "username": "Username",
                     "no_cloud": "Disable Cloud API?"
                 }
+            },
+            "gateway": {
+                "title": "Add a gateway",
+                "description": "Enter the four details of one 渥屋家庭 woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service.",
+                "data": {
+                    "gateway_id": "Gateway device ID",
+                    "account": "Owner account of the 渥屋家庭 woowtech home app (email or phone)",
+                    "tag": "Name tag",
+                    "host": "Gateway IP address on your network"
+                },
+                "sections": {
+                    "advanced": {
+                        "name": "Advanced settings",
+                        "data": {
+                            "relay_url": "Key service address",
+                            "legacy_cloud": "Use my own cloud project account instead (legacy)"
+                        }
+                    }
+                }
+            },
+            "gateway_added": {
+                "title": "Gateway added",
+                "description": "{gateway}: {added} sub-devices added, {skipped} already configured, {failed} failed.{details}\n\nAdd another gateway?",
+                "menu_options": {
+                    "gateway": "Add another gateway",
+                    "finish": "Finish"
+                }
             }
+        },
+        "progress": {
+            "onboard_gateway": "Checking the gateway with the key service and on your network, then reading every sub-device. A hub with many sub-devices answers slowly, so this can take several minutes."
         }
     },
     "options": {
@@ -49,7 +100,18 @@
             "cloud_required": "This needs the Cloud API account: configure it first (Manage Cloud API account).",
             "gateway_not_discovered": "No Tuya device is broadcasting from that IP. Check the IP, make sure HA and the gateway share the same L2 network, or enter the gateway Device ID manually.",
             "gateway_not_in_cloud": "Gateway {gw_id} is not in the Cloud project device list. Check the data center and that the OEM app is linked to the project (Link My App).",
-            "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list."
+            "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list.",
+            "verification_failed": "The ID, account or tag does not match.",
+            "locked": "Too many attempts. Try again in 15 minutes.",
+            "verification_unavailable": "The verification service is temporarily unavailable. Try again later.",
+            "upstream_error": "The cloud service did not answer properly. Try again later.",
+            "network_error": "Cannot reach the key service. Check this Home Assistant's internet connection and the service address.",
+            "invalid_input": "Check the entries: the gateway ID and the tag are letters and digits only (the tag has 12 to 32 characters), and the account is your email or phone number.",
+            "invalid_host": "Enter the gateway's IP address on your network, for example 192.168.1.50.",
+            "invalid_relay_url": "Enter a full web address starting with https://.",
+            "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
+            "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
+            "no_devices_added": "No sub-device could be added from this gateway.{details}\nPress a button on each sub-device (or power-cycle the gateway) so they report once, then try again."
         },
         "step": {
             "yaml_import": {
@@ -63,7 +125,8 @@
                     "add_device": "Add new device",
                     "edit_device": "Reconfigure existing device",
                     "configure_cloud": "Manage Cloud API account",
-                    "add_gateway": "Onboard a gateway and all its sub-devices (by IP)"
+                    "add_gateway": "Onboard a gateway and all its sub-devices (by IP)",
+                    "add_relay_gateway": "Add or update a gateway"
                 }
             },
             "add_device": {
@@ -121,16 +184,16 @@
                 "title": "Configure device entities",
                 "description": "LocalTuya will try to discover the rest of the configuration automatically. However, if this does not work for your device or you would like to tweak settings, choose the `manual` option.",
                 "menu_options": {
-                    "auto_configure_device":"Discover device entities automatically",
+                    "auto_configure_device": "Discover device entities automatically",
                     "pick_entity_type": "Configure device entities manually",
-                    "choose_template":"Use saved template"
+                    "choose_template": "Use saved template"
                 }
             },
             "auto_configure_device": {
                 "title": "Auto configure",
                 "description": "An error occurred: {err_msg}. If reason isn't showing, check logs.",
                 "menu_options": {
-                    "device_setup_method":"Return to Setup method"
+                    "device_setup_method": "Return to Setup method"
                 }
             },
             "pick_entity_type": {
@@ -139,10 +202,10 @@
                 "data": {
                     "platform_to_add": "Choose entity",
                     "no_additional_entities": "Finish configuring entities",
-                    "use_template" : "Import template file"
+                    "use_template": "Import template file"
                 }
             },
-            "choose_template":{
+            "choose_template": {
                 "title": "Import template file",
                 "description": "Template files are located in the `templates` directory ([More Info]({templates_info_url})).",
                 "data": {
@@ -187,7 +250,7 @@
                     "clean_area_dp": "Clean Area DP (usually 32)",
                     "clean_record_dp": "Clean Record DP (usually 34)",
                     "locate_dp": "Locate DP (usually 31)",
-                    "pause_dp":"Pause DP",
+                    "pause_dp": "Pause DP",
                     "paused_state": "Pause state (pause, paused, etc)",
                     "stop_status": "Stop status",
                     "brightness": "Brightness (only for white color)",
@@ -208,7 +271,7 @@
                     "fan_speed_min": "minimum fan speed integer",
                     "fan_speed_max": "maximum fan speed integer",
                     "fan_speed_ordered_list": "Fan speed list (overrides speed min/max), separate entries by comma ','",
-                    "fan_direction":"Fan Direction DP",
+                    "fan_direction": "Fan Direction DP",
                     "fan_direction_forward": "Forward DP string",
                     "fan_direction_reverse": "Reverse DP string",
                     "fan_dps_type": "DP value type",
@@ -245,13 +308,13 @@
                     "min_humidity": "Set the minimum supported humidity",
                     "max_humidity": "Set the maximum supported humidity",
                     "alarm_supported_states": "States supported by the device",
-                    "receive_dp":"Receiving signals DP. (default is 202)",
-                    "key_study_dp":"(Optional) Key Study DP (usually 7)",
-                    "lock_state_dp":"(Optional) Lock state DP",
-                    "jammed_dp":"(Optional) Jam DP",
-                    "target_temperature_high_dp":"(Optional) Target Temperature High DP",
-                    "target_temperature_low_dp":"(Optional) Target Temperature Low DP",
-                    "color_mode_set":"Supported modes set (Leave as default if you aren't sure)",
+                    "receive_dp": "Receiving signals DP. (default is 202)",
+                    "key_study_dp": "(Optional) Key Study DP (usually 7)",
+                    "lock_state_dp": "(Optional) Lock state DP",
+                    "jammed_dp": "(Optional) Jam DP",
+                    "target_temperature_high_dp": "(Optional) Target Temperature High DP",
+                    "target_temperature_low_dp": "(Optional) Target Temperature Low DP",
+                    "color_mode_set": "Supported modes set (Leave as default if you aren't sure)",
                     "reset_timer": "(Optional) Interval timer to reset state to off",
                     "swing_mode_dp": "(Optional) Vertical swing DP",
                     "swing_modes": "(Optional) Available Vertical swing options",
@@ -259,16 +322,16 @@
                     "swing_horizontal_modes": "(Optional) Available horizontal swing options"
                 },
                 "data_description": {
-                    "hvac_mode_set":"Each line represents [ hvac_mode: device_value ] [Supported HVAC Modes]({hvac_modes_url})",
-                    "hvac_action_set":"Each line represents [ hvac_action: device_value ] [Supported HVAC Actions]({hvac_actions_url})",
-                    "preset_set":"Each line represents [ device_value: friendly name ]",
-                    "scene_values":"Each line represents [ device_value: friendly name ]",
-                    "select_options":"Each line represents [ device_value: friendly name ]",
-                    "swing_modes":"Each line represents [ device_value: friendly name ]",
-                    "swing_horizontal_modes":"Each line represents [ device_value: friendly name ]",
-                    "alarm_supported_states":"Each line represents [ supported state: device value ] [Supported States]({alarm_states_url})",
-                    "humidifier_available_modes":"Each line represents [ device_value: friendly name ]",
-                    "fan_speed_list":"Each line represents [ device_value: friendly name ]",
+                    "hvac_mode_set": "Each line represents [ hvac_mode: device_value ] [Supported HVAC Modes]({hvac_modes_url})",
+                    "hvac_action_set": "Each line represents [ hvac_action: device_value ] [Supported HVAC Actions]({hvac_actions_url})",
+                    "preset_set": "Each line represents [ device_value: friendly name ]",
+                    "scene_values": "Each line represents [ device_value: friendly name ]",
+                    "select_options": "Each line represents [ device_value: friendly name ]",
+                    "swing_modes": "Each line represents [ device_value: friendly name ]",
+                    "swing_horizontal_modes": "Each line represents [ device_value: friendly name ]",
+                    "alarm_supported_states": "Each line represents [ supported state: device value ] [Supported States]({alarm_states_url})",
+                    "humidifier_available_modes": "Each line represents [ device_value: friendly name ]",
+                    "fan_speed_list": "Each line represents [ device_value: friendly name ]",
                     "device_class": "Find out more about [Device Classes]({device_classes_url})",
                     "state_class": "Find out more about [State Classes]({state_classes_url})"
                 }
@@ -280,11 +343,25 @@
                     "host": "Gateway IP Address",
                     "gwId": "(Optional) Gateway Device ID, if the gateway is not broadcasting"
                 }
+            },
+            "add_relay_gateway": {
+                "title": "Add or update a gateway",
+                "description": "Enter the four details of one 渥屋家庭 woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service. Entering a gateway that is already added updates its details: use this after the gateway was paired again or its tag changed.",
+                "data": {
+                    "gateway_id": "Gateway device ID",
+                    "account": "Owner account of the 渥屋家庭 woowtech home app (email or phone)",
+                    "tag": "Name tag",
+                    "host": "Gateway IP address on your network"
+                }
+            },
+            "relay_gateway_confirm": {
+                "title": "Save the gateway",
+                "description": "{gateway}: {added} sub-devices will be added, {skipped} already configured, {failed} failed.{details}\n\nPress Submit to save."
             }
         },
         "progress": {
             "onboard_gateway": "Contacting the gateway and reading every sub-device. A hub with many children answers slowly, so this can take several minutes."
         }
     },
-    "title": "LocalTuya"
+    "title": "渥屋家庭 woowtech home"
 }
