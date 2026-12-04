@@ -16,7 +16,7 @@
       "empty_dps": "نجح الاتصال بالجهاز ولكن لم يتم العثور على نقاط البيانات. يُرجى المحاولة مرة أخرى. إذا استمرت المشكلة، قم بإنشاء مشكلة جديدة (بما في ذلك السجلات التصحيحية)."
     },
     "step": {
-      "user": {
+      "legacy_cloud": {
         "title": "تكوين حساب Cloud API",
         "description": "قم بتكوين بيانات الاعتماد المستخدمة للاتصال بـ Tuya Cloud API.",
         "data": {
@@ -90,7 +90,7 @@
       },
       "configure_device": {
         "title": "تكوين اتصال الجهاز",
-        "description": "قم بتكوين أي تفاصيل جهاز {for_device} فارغة (إن وجدت) للسماح لـ LocalTuya بالاتصال بالجهاز.",
+        "description": "قم بتكوين أي تفاصيل جهاز {for_device} فارغة (إن وجدت) للسماح لـ woowtech home بالاتصال بالجهاز.",
         "data": {
           "friendly_name": "اسم الجهاز",
           "host": "عنوان IP",
@@ -110,7 +110,7 @@
       },
       "device_setup_method": {
         "title": "تكوين كيانات الجهاز",
-        "description": "سيحاول LocalTuya اكتشاف بقية التكوين تلقائيًا. ",
+        "description": "سيحاول woowtech home اكتشاف بقية التكوين تلقائيًا. ",
         "menu_options": {
           "auto_configure_device": "اكتشف كيانات الجهاز تلقائيًا",
           "pick_entity_type": "قم بتكوين كيانات الجهاز يدويًا",
@@ -142,5 +142,5 @@
       }
 }
 },
-"title": "LocalTuya"
+"title": "woowtech home"
 }

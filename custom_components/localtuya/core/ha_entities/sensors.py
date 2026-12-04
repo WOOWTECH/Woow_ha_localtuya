@@ -1148,7 +1148,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             state_class=SensorStateClass.MEASUREMENT,
         ),
         LocalTuyaEntity(
-            id=(DPCode.TEMP_CURRENT, DPCode.PRM_CONTENT),
+            id=(DPCode.TEMP_CURRENT, DPCode.PRM_CONTENT, DPCode.PRM_TEMPERATURE),
             name="Temperature",
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,

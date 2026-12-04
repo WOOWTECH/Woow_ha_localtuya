@@ -10,7 +10,27 @@ env:
   PY_VERSION: "3.13"
   CACHE_VERSION: 1
 
+permissions:
+  contents: read
+
 jobs:
+  hacs:
+    name: HACS validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hacs/action@main
+        with:
+          category: integration
+          comment: "false"
+
+  hassfest:
+    name: Hassfest validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
   base:
     name: Prepare dependences
     runs-on: ubuntu-latest
@@ -96,3 +116,6 @@ jobs:
       - name: "Pytest"
         run: |
           ${{needs.base.outputs.PY_PATH}}/bin/pytest --cov --disable-warnings -s
+
+      - name: "Offline relay lifecycle in real HA"
+        run: ${{needs.base.outputs.PY_PATH}}/bin/python tools/check-relay-lifecycle.py

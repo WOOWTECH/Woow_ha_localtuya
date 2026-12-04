@@ -1,7 +1,54 @@
+## 2026-12-04 — Correct LAN control timestamps
+
+- Write the request timestamp into `t`, preserving `uid` when present. Protocol 3.4/3.5 control requests previously retained the literal `"int"` placeholder and added a timestamp as `uid` instead.
+- Cover parent and child control payloads on protocols 3.3, 3.4 and 3.5. This corrects the wire format; infrared emission and AC compatibility still require physical verification.
+
+## 2026-12-04 — Prevent stale branding behind image caches
+
+- Keep native brand authentication and image fallbacks, but send private/no-store cache headers for woowtech home image responses. The external HA URL was caching these token-protected PNGs for four hours, allowing the old orange icon to remain visible after deployment.
+- Scope the route to this integration; other integrations retain their normal image handling. HA versions without the native brands component remain compatible.
+
+## 2026-12-04 — woowtech home branding
+
+- Use woowtech home throughout the integration UI and installer page, including translated setup text and default entry titles. Keep existing identifiers and user-defined entry names.
+- Bundle the owner-supplied blue symbol as local brand icons and logos, including high-resolution variants. Home Assistant 2026.3 or newer serves these images directly; older versions retain their upstream CDN images.
+
+## 2026-12-04 — Preserve partial gateway imports
+
+- Preserve the running entry when a platform cannot unload. Add a real Home Assistant lifecycle check for stored-key startup, local control after a rejected refresh, reload, failed unload, shutdown and restart; LAN traffic is simulated and no cloud credentials are needed.
+- Run HACS and Hassfest validation in the active CI workflow; retire the duplicate inactive workflow without adding a recurring schedule. Correct the candidate version, display name and physical-validation scope in the installation instructions.
+- Report nonempty, safe reasons when a child times out, rejects its key, or returns no data points. Record the product category and cloud availability separately; cloud-offline status alone does not diagnose a LAN failure.
+- Keep healthy siblings when another child's product metadata cannot be mapped. Unsupported entity definitions remain explicit failures rather than being counted as imported.
+- Failure logs contain a short device hash and reason code; they omit device names and raw exception payloads that could contain verification inputs.
+
+## 2026-12-03 — Relay validation fixes
+
+- Use a collapsed advanced section in the first gateway form; newer HA versions always enable the deprecated advanced-options property. The legacy cloud path remains available without dummy gateway inputs.
+- Redact verification tags embedded in gateway/device names and discovery data from diagnostics, without changing the stored configuration.
+- Reject a session handshake whose nonce HMAC does not match; do not log session keys. Relay onboarding on protocol 3.3 requires a decryptable status reply in addition to a heartbeat.
+- Use the display name 渥屋家庭 woowtech home in HACS and HA translations; keep the integration domain `localtuya`.
+
 # WoowTech 修改紀錄
 
 基礎：[xZetsubou/hass-localtuya](https://github.com/xZetsubou/hass-localtuya) 2026.07.0，commit `5eb1939`（2026-09-25）。
 以下是本倉庫在這之後的所有修改；每一項的原因與細節都寫在對應提交的說明中。
+
+## Unreleased
+
+### 中繼模式：不再需要雲端專案的 Access ID／Secret（新設定的預設）
+- 新設定改走「金鑰代送站」（Cloudflare Worker，`https://home-keys.woowtech.io`）：HA 對每台網關只送出網關裝置 ID、渥屋家庭 App 的擁有者帳號和名稱標籤，代送站即時向雲端核對，通過才回傳那一台網關的金鑰、子設備清單和資料點規格。不需要登入或配對碼；中繼模式的設定畫面沒有 Access ID／Access Secret／資料中心欄位。
+- 名稱標籤是安裝人員產生的 12 碼隨機英數字，在 App 加在網關名稱後面（`原名稱 #標籤`）。在 App 再改一次名稱，舊標籤立刻失效。
+- 一台 HA 可以接多台網關，每台各有一組資料（網關裝置 ID、帳號、標籤、區網 IP）。
+- 區網 IP 不會送給代送站，只用於 HA 端：連到該 IP 的 6668 埠，網關必須以同一個裝置 ID 回應、並能用代送站回傳的金鑰正常通訊；也用來分辨多台網關。
+- 設定資料新增 `cloud_mode: "relay"`、`relay_url`、`gateways`。帳號、標籤和金鑰視為敏感資料：不寫入日誌、診斷資料中遮蔽。代送站網址有內建預設值，可在進階選項覆寫。
+- 已經填過雲端專案金鑰的既有安裝繼續走原本的路徑，不受影響。
+
+### 名稱
+- 顯示名稱改為「渥屋家庭 woowtech home」（`manifest.json` 的 `name`）。domain 維持 `localtuya`（改 domain 會讓既有安裝失聯），中繼模式候選版版本為 `2026.12.0+woow.1`。
+
+### 文件與安裝人員頁
+- 新增 `installer-page/index.html`：單一檔案、離線可用、不需登入，在瀏覽器內以 `crypto.getRandomValues` 產生標籤，並說明 App 改名、HA 要填的 4 樣資料、多台網關、標籤外流的處理與隱私說明。
+- README 與 `documentation/docs/usage/relay_mode.md` 新增繁體中文說明；`cloud_api.md`、`installation.md`、`index.md` 加註舊的雲端金鑰模式與新模式的關係。
 
 ## 2026.7.0+woow.1（2026-09-29）
 

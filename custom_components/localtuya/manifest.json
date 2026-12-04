@@ -1,6 +1,9 @@
 {
   "domain": "localtuya",
-  "name": "Local Tuya",
+  "name": "woowtech home",
+  "after_dependencies": [
+    "brands"
+  ],
   "codeowners": [
     "@WOOWTECH"
   ],
@@ -11,5 +14,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/WOOWTECH/Woow_ha_localtuya/issues",
   "requirements": [],
-  "version": "2026.7.0+woow.1"
+  "version": "2026.12.0+woow.3"
 }

@@ -22,6 +22,7 @@ LocalTuya is an [HomeAssistant](https://www.home-assistant.io/){target="_blank"}
 ## Features
 <!-- - Supported protocols: `3.1`, `3.2`, `3.3`, `3.4`, and `3.5` -->
 - [Cloud API](cloud_api.md) `Optional - Only used to assist in the devices setup process`
+- [Relay mode](usage/relay_mode.md) `woowtech home build - set up gateways without a cloud project, using a name tag (Traditional Chinese)`
 - Supported Sub-devices: `Devices that function through gateways`
 - Auto-configure devices - *`Requires a cloud API setup`*
 - Automatic insertion - *`Requires a cloud API setup`*

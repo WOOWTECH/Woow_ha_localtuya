@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No external requests of any kind: everything this page needs is inline. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#6183FC">
+<title>安裝人員設定頁｜woowtech home</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --blue: #6183FC;
+  --page: #EFF1F5;
+  --card: #FFFFFF;
+  --text: #212121;
+  --muted: #646262;
+  --line: #DCE0E8;
+  --field: #F5F6FA;
+  --tile-bg: #EEF2FF;
+  --tile-fg: #6183FC;
+  --link: #3F63E8;
+  --shadow: 0 10px 28px rgba(33, 33, 33, .08);
+  /* Brand fonts are named but not downloaded (the page makes no requests); installed ones are used if present. */
+  --font-title: 'Poppins', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --font-body: 'Outfit', 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #14161B;
+    --card: #1D2027;
+    --text: #ECEEF3;
+    --muted: #AAB0BC;
+    --line: #2E333D;
+    --field: #262A33;
+    --tile-bg: #262D49;
+    --tile-fg: #9DB2FF;
+    --link: #9DB2FF;
+    --shadow: 0 10px 28px rgba(0, 0, 0, .35);
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+h1, h2, h3 { font-family: var(--font-title); letter-spacing: -.02em; line-height: 1.12; margin: 0; }
+h1 { font-size: 28px; }
+h2 { font-size: 21px; }
+h3 { font-size: 17px; }
+p { margin: 0 0 12px; }
+p:last-child { margin-bottom: 0; }
+a { color: var(--link); }
+code, .mono { font-family: var(--font-mono); font-size: .92em; }
+code { background: var(--field); border-radius: 12px; padding: 1px 8px; }
+ul, ol { margin: 0 0 12px; padding-left: 22px; }
+li { margin-bottom: 6px; }
+li:last-child { margin-bottom: 0; }
+
+header { display: flex; gap: 16px; align-items: center; margin-bottom: 24px; }
+header p { color: var(--muted); margin-top: 8px; }
+
+.tile {
+  flex: 0 0 auto;
+  width: 48px; height: 48px;
+  border-radius: 12px;
+  background: var(--tile-bg);
+  color: var(--tile-fg);
+  display: flex; align-items: center; justify-content: center;
+}
+.tile img { width: 40px; height: 40px; object-fit: contain; }
+.tile svg { width: 26px; height: 26px; fill: currentColor; }
+.tile.sm { width: 40px; height: 40px; }
+.tile.sm svg { width: 22px; height: 22px; }
+svg.i { width: 20px; height: 20px; fill: currentColor; flex: 0 0 auto; }
+
+.card {
+  background: var(--card);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 24px 20px;
+  margin-bottom: 20px;
+}
+.card > h2 { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+.num {
+  flex: 0 0 auto;
+  width: 32px; height: 32px; border-radius: 999px;
+  background: var(--tile-bg); color: var(--tile-fg);
+  font-family: var(--font-title); font-size: 16px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+.lead { color: var(--muted); }
+.note {
+  background: var(--field);
+  border-radius: 12px;
+  border-left: 4px solid var(--blue);
+  padding: 12px 16px;
+  margin: 16px 0 0;
+  font-size: 15px;
+}
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 0 20px;
+  border: 0; border-radius: 999px;
+  background: var(--tile-bg); color: var(--link);
+  font: 500 16px/1 var(--font-body);
+  cursor: pointer;
+  transition: background 220ms cubic-bezier(.4, 0, .2, 1), transform 220ms cubic-bezier(.4, 0, .2, 1);
+}
+.btn:hover { background: var(--line); }
+.btn:active { transform: scale(.97); }
+.btn[disabled] { opacity: .45; cursor: not-allowed; transform: none; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+.tagrow {
+  background: var(--field);
+  border-radius: 20px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.rowhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rowhead strong { font-family: var(--font-title); }
+.bigtag {
+  display: block;
+  margin: 8px 0 4px;
+  font-family: var(--font-mono); font-size: 26px; font-weight: 600; letter-spacing: .06em;
+  font-variant-ligatures: none;
+  color: var(--text);
+  -webkit-user-select: all; user-select: all;
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.example {
+  display: block; margin: 8px 0 12px; padding: 12px 16px;
+  background: var(--field); border-radius: 12px;
+  font-family: var(--font-mono); font-size: 16px;
+}
+#status { min-height: 1.6em; color: var(--muted); font-size: 14px; margin-top: 8px; }
+#status.err { color: var(--text); font-weight: 500; }
+
+ol.steps { list-style: none; padding: 0; counter-reset: s; }
+ol.steps > li {
+  counter-increment: s; position: relative;
+  padding-left: 40px; margin-bottom: 14px;
+}
+ol.steps > li:last-child { margin-bottom: 0; }
+ol.steps > li::before {
+  content: counter(s);
+  position: absolute; left: 0; top: 1px;
+  width: 28px; height: 28px; border-radius: 999px;
+  background: var(--tile-bg); color: var(--tile-fg);
+  font-family: var(--font-title); font-size: 14px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+
+.inputs { list-style: none; padding: 0; margin: 0; }
+.inputs > li { display: flex; gap: 14px; margin: 0 0 20px; align-items: flex-start; }
+.inputs > li:last-child { margin-bottom: 0; }
+.inputs h3 { margin: 6px 0 6px; }
+.inputs p { margin-bottom: 6px; }
+.muted { color: var(--muted); }
+
+footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 32px; }
+
+@media (max-width: 380px) {
+  h1 { font-size: 24px; }
+  .card { padding: 20px 16px; }
+  header { align-items: flex-start; }
+  .btn { padding: 0 16px; }
+  .bigtag { font-size: 22px; }
+  .inputs > li { gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+}
+</style>
+</head>
+<body>
+<!-- Material Design Icons (Apache-2.0), inlined so the page loads nothing from outside. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="i-copy" viewBox="0 0 24 24"><path d="M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M21,11C21,16.55 17.16,21.74 12,23C6.84,21.74 3,16.55 3,11V5L12,1L21,5V11M12,21C15.75,20 19,15.54 19,11.22V6.3L12,3.18L5,6.3V11.22C5,15.54 8.25,20 12,21Z"/></symbol>
+<symbol id="i-tag" viewBox="0 0 24 24"><path d="M21.41,11.58L12.41,2.58C12.05,2.22 11.55,2 11,2H4C2.9,2 2,2.9 2,4V11C2,11.55 2.22,12.05 2.59,12.42L11.59,21.42C11.95,21.78 12.45,22 13,22C13.55,22 14.05,21.78 14.41,21.41L21.41,14.41C21.78,14.05 22,13.55 22,13C22,12.45 21.77,11.94 21.41,11.58M13,20L4,11V4H11L20,13M6.5,5A1.5,1.5 0 0,1 8,6.5A1.5,1.5 0 0,1 6.5,8A1.5,1.5 0 0,1 5,6.5A1.5,1.5 0 0,1 6.5,5Z"/></symbol>
+<symbol id="i-id" viewBox="0 0 24 24"><path d="M10,7V9H9V15H10V17H6V15H7V9H6V7H10M16,7C17.11,7 18,7.9 18,9V15C18,16.11 17.11,17 16,17H12V7M16,9H14V15H16V9Z"/></symbol>
+<symbol id="i-account" viewBox="0 0 24 24"><path d="M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,6A2,2 0 0,0 10,8A2,2 0 0,0 12,10A2,2 0 0,0 14,8A2,2 0 0,0 12,6M12,13C14.67,13 20,14.33 20,17V20H4V17C4,14.33 9.33,13 12,13M12,14.9C9.03,14.9 5.9,16.36 5.9,17V18.1H18.1V17C18.1,16.36 14.97,14.9 12,14.9Z"/></symbol>
+<symbol id="i-lan" viewBox="0 0 24 24"><path d="M10,2C8.89,2 8,2.89 8,4V7C8,8.11 8.89,9 10,9H11V11H2V13H6V15H5C3.89,15 3,15.89 3,17V20C3,21.11 3.89,22 5,22H9C10.11,22 11,21.11 11,20V17C11,15.89 10.11,15 9,15H8V13H16V15H15C13.89,15 13,15.89 13,17V20C13,21.11 13.89,22 15,22H19C20.11,22 21,21.11 21,20V17C21,15.89 20.11,15 19,15H18V13H22V11H13V9H14C15.11,9 16,8.11 16,7V4C16,2.89 15.11,2 14,2H10M10,4H14V7H10V4M5,17H9V20H5V17M15,17H19V20H15V17Z"/></symbol>
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M12,3L2,12H5V20H19V12H22L12,3M12,8.5C14.34,8.5 16.46,9.43 18,10.94L16.8,12.12C15.58,10.91 13.88,10.17 12,10.17C10.12,10.17 8.42,10.91 7.2,12.12L6,10.94C7.54,9.43 9.66,8.5 12,8.5M12,11.83C13.4,11.83 14.67,12.39 15.6,13.3L14.4,14.47C13.79,13.87 12.94,13.5 12,13.5C11.06,13.5 10.21,13.87 9.6,14.47L8.4,13.3C9.33,12.39 10.6,11.83 12,11.83M12,15.17C12.94,15.17 13.7,15.91 13.7,16.83C13.7,17.75 12.94,18.5 12,18.5C11.06,18.5 10.3,17.75 10.3,16.83C10.3,15.91 11.06,15.17 12,15.17Z"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header>
+    <div class="tile"><img alt="woowtech home" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjkwNy40NzEzIDQ5OC41MDggMTA1LjA1NzcgODMuMzM4MiIgd2lkdGg9IjMyMyIgaGVpZ2h0PSIyNTYiPjxnIHRyYW5zZm9ybT0ibWF0cml4KDEgMCAwIC0xIDAgMTA4MCkiPjxnPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk4Ni4yMTY0IDU3Ni4xNDg3KSI+PHBhdGggZD0iTSAwIDAgQyAtMTAuMDEzIDAgLTE4LjE1OCAtOC4xNDUgLTE4LjE1OCAtMTguMTU4IEMgLTE4LjE1OCAtMjguMTcxIC0xMC4wMTMgLTM2LjMxNiAwIC0zNi4zMTYgQyAxMC4wMTMgLTM2LjMxNiAxOC4xNTggLTI4LjE3MSAxOC4xNTggLTE4LjE1OCBDIDE4LjE1OCAtOC4xNDUgMTAuMDEzIDAgMCAwIE0gMCAtNDEuNjYyIEMgLTEyLjk2IC00MS42NjIgLTIzLjUwNCAtMzEuMTE4IC0yMy41MDQgLTE4LjE1OCBDIC0yMy41MDQgLTUuMTk4IC0xMi45NiA1LjM0NCAwIDUuMzQ0IEMgMTIuOTYgNS4zNDQgMjMuNTAyIC01LjE5OCAyMy41MDIgLTE4LjE1OCBDIDIzLjUwMiAtMzEuMTE4IDEyLjk2IC00MS42NjIgMCAtNDEuNjYyIiBmaWxsPSIjNjE4M2ZjIiBmaWxsLW9wYWNpdHk9IjEiIC8+PC9nPjwvZz48Zz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5MzMuNzgzMSA1MzkuODE1NikiPjxwYXRoIGQ9Ik0gMCAwIEMgLTEwLjAxMyAwIC0xOC4xNTggLTguMTQ3IC0xOC4xNTggLTE4LjE1OCBDIC0xOC4xNTggLTI4LjE3MSAtMTAuMDEzIC0zNi4zMTYgMCAtMzYuMzE2IEMgMTAuMDEzIC0zNi4zMTYgMTguMTU4IC0yOC4xNzEgMTguMTU4IC0xOC4xNTggQyAxOC4xNTggLTguMTQ3IDEwLjAxMyAwIDAgMCBNIDAgLTQxLjY2MiBDIC0xMi45NiAtNDEuNjYyIC0yMy41MDQgLTMxLjExOCAtMjMuNTA0IC0xOC4xNTggQyAtMjMuNTA0IC01LjE5OCAtMTIuOTYgNS4zNDQgMCA1LjM0NCBDIDEyLjk2IDUuMzQ0IDIzLjUwMiAtNS4xOTggMjMuNTAyIC0xOC4xNTggQyAyMy41MDIgLTMxLjExOCAxMi45NiAtNDEuNjYyIDAgLTQxLjY2MiIgZmlsbD0iIzYxODNmYyIgZmlsbC1vcGFjaXR5PSIxIiAvPjwvZz48L2c+PGc+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoOTEzLjgwNzQgNTM5Ljg0NjYpIj48cGF0aCBkPSJNIDAgMCBMIDYuMTEgMC4wMDQgTCAxOS42MjcgNDEuNjQ2IEwgMTMuNTE2IDQxLjY0NiBaIiBmaWxsPSIjNjE4M2ZjIiBmaWxsLW9wYWNpdHk9IjEiIC8+PC9nPjwvZz48Zz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5NTMuNzU4OCA1MzkuODQ2NikiPjxwYXRoIGQ9Ik0gMCAwIEwgLTYuMTEgMC4wMDQgTCAtMTkuNjI3IDQxLjY0NiBMIC0xMy41MTYgNDEuNjQ2IFoiIGZpbGw9IiM2MTgzZmMiIGZpbGwtb3BhY2l0eT0iMSIgLz48L2c+PC9nPjxnPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDkwNy40OTQzIDUzOS44Mjg5KSI+PHBhdGggZD0iTSAwIDAgTCAtMC4wMjMgNDEuNjYyIEwgNS4zMjEgNDEuNjY0IEwgNS4zNDQgMC4wMDQgWiIgZmlsbD0iIzYxODNmYyIgZmlsbC1vcGFjaXR5PSIxIiAvPjwvZz48L2c+PGc+PGcgdHJhbnNmb3JtPSIiPjxwYXRoIGQ9Ik0gOTYwLjA5NSA1MzkuODMgTCA5NTQuNzUxIDUzOS44MyBMIDk1NC43NTEgNTgxLjQ5MiBMIDk2MC4wOTUgNTgxLjQ5MiBaIiBmaWxsPSIjNjE4M2ZjIiBmaWxsLW9wYWNpdHk9IjEiIC8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk2Ni4yNDA3IDQ5OC4xNzE2KSI+PHBhdGggZD0iTSAwIDAgTCA2LjExIDAuMDA0IEwgMTkuNjI3IDQxLjY0NiBMIDEzLjUxNiA0MS42NDYgWiIgZmlsbD0iIzYxODNmYyIgZmlsbC1vcGFjaXR5PSIxIiAvPjwvZz48ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxMDA2LjE5MjEgNDk4LjE3MTYpIj48cGF0aCBkPSJNIDAgMCBMIC02LjExIDAuMDA0IEwgLTE5LjYyNyA0MS42NDYgTCAtMTMuNTE2IDQxLjY0NiBaIiBmaWxsPSIjNjE4M2ZjIiBmaWxsLW9wYWNpdHk9IjEiIC8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk1OS45Mjc4IDQ5OC4xNTM4KSI+PHBhdGggZD0iTSAwIDAgTCAtMC4wMjMgNDEuNjYyIEwgNS4zMjEgNDEuNjY0IEwgNS4zNDQgMC4wMDQgWiIgZmlsbD0iIzYxODNmYyIgZmlsbC1vcGFjaXR5PSIxIiAvPjwvZz48ZyB0cmFuc2Zvcm09IiI+PHBhdGggZD0iTSAxMDEyLjUyOSA0OTguMTU1IEwgMTAwNy4xODUgNDk4LjE1NSBMIDEwMDcuMTg1IDUzOS44MTcgTCAxMDEyLjUyOSA1MzkuODE3IFoiIGZpbGw9IiM2MTgzZmMiIGZpbGwtb3BhY2l0eT0iMSIgLz48L2c+PC9nPjwvZz48L3N2Zz4="></div>
+    <div>
+      <h1>安裝人員設定頁</h1>
+      <p>woowtech home：把網關接到 Home Assistant（HA）之前，先在這裡產生「名稱標籤」。不用登入。</p>
+    </div>
+  </header>
+
+  <noscript>
+    <section class="card"><p class="note">產生標籤需要啟用 JavaScript。請在瀏覽器開啟 JavaScript 後重新整理本頁。</p></section>
+  </noscript>
+
+  <section class="card" aria-labelledby="h-before">
+    <h2 id="h-before">開始前先確認</h2>
+    <ul>
+      <li>網關和底下的子設備都已經用「渥屋家庭」App 配對好，每台子設備都動作過一次（例如開關一次、按一下、在感應器前走過）。</li>
+      <li>網關和 HA 在同一個區域網路，建議兩邊都接有線網路。</li>
+      <li>你能用網關擁有者的帳號登入 App：要用它幫網關改名，HA 也要填這個帳號。</li>
+    </ul>
+  </section>
+
+  <section class="card" aria-labelledby="h-tag">
+    <h2 id="h-tag"><span class="num" aria-hidden="true">1</span>產生名稱標籤</h2>
+    <p class="lead">標籤是 12 個英文字母和數字組成的亂碼，由你的瀏覽器當場產生，本頁不會把它傳到任何地方。每台網關各用一組。</p>
+    <div id="rows"></div>
+    <div class="actions">
+      <button type="button" class="btn" id="add"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>再加一台網關</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <p class="note">請用「複製」按鈕，不要手抄：0 和 O、1 和 l 和 I 很容易看錯，而且大小寫不同就不算數。本頁不會記住標籤，重新整理或關掉頁面就會換成新的；HA 設定完成前，先不要關掉本頁。</p>
+  </section>
+
+  <section class="card" aria-labelledby="h-rename">
+    <h2 id="h-rename"><span class="num" aria-hidden="true">2</span>在渥屋家庭 App 幫網關改名</h2>
+    <p class="lead">做法是在網關原本的名稱最後面，加上一個空格和第 1 步的「#標籤」。</p>
+    <ol class="steps">
+      <li>打開「渥屋家庭」App，用網關擁有者的帳號登入。</li>
+      <li>在設備清單點進那台<strong>網關</strong>（不是它底下的燈、開關或感應器）。</li>
+      <li>點右上角的鉛筆（編輯）或「⋯」圖示，進入設備設定。不同版本的 App 位置可能略有不同。</li>
+      <li>點設備名稱，保留原本的名字，在最後面空一格，貼上第 1 步用「複製 #標籤」複製的內容。改完會像這樣：
+        <span class="example mono" id="example">客廳網關 #（標籤）</span>
+        標籤要放在最後面，後面不要再接其他英文字母或數字。
+      </li>
+      <li>儲存後回到設備清單，確認名稱最後面真的有這組標籤。如果 App 說名稱太長，先把原本的名字縮短一點再加。</li>
+      <li>在同一個設備設定頁打開設備資訊，找到「虛擬 ID」，這就是 HA 要填的<strong>網關裝置 ID</strong>。用複製的，先貼到記事本備用。</li>
+    </ol>
+  </section>
+
+  <section class="card" aria-labelledby="h-four">
+    <h2 id="h-four"><span class="num" aria-hidden="true">3</span>在 HA 填 4 樣資料</h2>
+    <p class="lead">第一台網關：在 HA 打開 設定 → 裝置與服務 → 新增整合，搜尋「渥屋家庭」。之後的網關：打開這個整合的設定選單，選新增網關。畫面上的欄位名稱以 HA 為準，意思和下面一樣。</p>
+    <ol class="inputs">
+      <li>
+        <div class="tile sm" aria-hidden="true"><svg><use href="#i-id"/></svg></div>
+        <div>
+          <h3>1. 網關裝置 ID</h3>
+          <p>第 2 步最後抄下的「虛擬 ID」，在 App 裡那台網關的設備資訊中。是 16 到 32 個英文字母和數字。</p>
+        </div>
+      </li>
+      <li>
+        <div class="tile sm" aria-hidden="true"><svg><use href="#i-account"/></svg></div>
+        <div>
+          <h3>2. 擁有者帳號</h3>
+          <p>擁有這台網關的人登入渥屋家庭 App 用的 Email 或手機號碼，通常是建立這個家庭、配對這台網關的那個帳號；被分享進來的成員帳號通常不行。</p>
+          <p>手機號碼前面加不加國碼（例如 +886）、開頭的 0 留不留都可以。</p>
+        </div>
+      </li>
+      <li>
+        <div class="tile sm" aria-hidden="true"><svg><use href="#i-tag"/></svg></div>
+        <div>
+          <h3>3. 名稱標籤</h3>
+          <p>第 1 步產生的那一組，<strong>不用加 #</strong>（用第 1 步的「複製標籤（不含 #）」按鈕）。網關名稱裡要真的有這組標籤，才會通過檢查。</p>
+        </div>
+      </li>
+      <li>
+        <div class="tile sm" aria-hidden="true"><svg><use href="#i-lan"/></svg></div>
+        <div>
+          <h3>4. 網關的區網 IP</h3>
+          <p>到路由器的管理頁面，打開「已連線裝置」或「DHCP 用戶端」清單，用網關的名稱或 MAC 位址找出它的 IP，是像 <code>192.168.1.50</code> 這樣的數字。建議順便在路由器把它設成固定 IP，之後才不會變。</p>
+          <p>App 設備資訊裡如果有顯示 IP，那通常是對外的網路位址，不是這裡要的區網 IP。</p>
+          <p class="muted">這個 IP 只留在你的 HA，不會送到任何服務。HA 會直接連到這個 IP，確認回應的真的是這台網關。</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="card" aria-labelledby="h-after">
+    <h2 id="h-after">設定完成之後</h2>
+    <p>HA 設定成功、設備都正常之後，建議回 App 把網關名稱改回原樣（拿掉標籤）。標籤一拿掉就作廢，之後就算外流也沒有用。</p>
+    <p>以後要讓 HA 重新取得這台網關的資料（例如網關重新配對、加了新的子設備），再回本頁產生新標籤、在 App 改名一次，並在 HA 用新標籤重新設定那台網關。</p>
+  </section>
+
+  <section class="card" aria-labelledby="h-multi">
+    <h2 id="h-multi">有多台網關</h2>
+    <p>一台 HA 可以接好幾台網關。每台網關各有自己的 4 樣資料，照上面的步驟一台一台做：</p>
+    <ul>
+      <li>在第 1 步按「再加一台網關」，每台各自產生不同的標籤。</li>
+      <li>每台都要在 App 各自改名，貼上它自己的標籤。</li>
+      <li>在 HA 一台一台新增，各填各自的 4 樣資料。</li>
+      <li>HA 靠區網 IP 分辨每一台網關，所以每台的 IP 不能相同，也不要填錯。</li>
+    </ul>
+  </section>
+
+  <section class="card" aria-labelledby="h-leak">
+    <h2 id="h-leak">標籤外流了怎麼辦</h2>
+    <p>例如標籤連同設定畫面被截圖傳出去。</p>
+    <ol class="steps">
+      <li>馬上到 App 把那台網關<strong>再改一次名稱</strong>：拿掉標籤，或換成新的標籤。<strong>舊標籤立刻失效</strong>，別人無法再用它取得資料。</li>
+      <li>之後還要讓 HA 重新取得資料時，回本頁第 1 步產生新的一組，重做第 2 步，並在 HA 更新那台網關的標籤。</li>
+    </ol>
+    <p class="note">改名擋得住之後的查詢，但擋不住已經被取走的金鑰：已經取走的金鑰會一直有效，直到網關重新配對（在 App 移除後重新加入）。如果擔心金鑰已經外洩，請重新配對網關，再用新標籤在 HA 重新設定。</p>
+  </section>
+
+  <section class="card" aria-labelledby="h-fail">
+    <h2 id="h-fail">檢查沒通過時</h2>
+    <ul>
+      <li><strong>驗證失敗：</strong>系統刻意不說是哪一項錯。請逐項核對：標籤完整出現在網關名稱最後面、大小寫一樣；填的是網關而不是子設備的 ID；帳號是擁有者的。</li>
+      <li><strong>被暫時鎖定：</strong>同一台網關 15 分鐘內失敗 5 次（預設值）就會鎖 15 分鐘，鎖定期間連正確的資料也會被拒絕。等時間過了再試；每次送出前先核對，不要一直重按。</li>
+      <li><strong>暫時無法驗證或連不上服務：</strong>這是服務端或網路的問題，不是你填錯。稍後再試。</li>
+      <li><strong>HA 連不到網關，或確認不了是同一台：</strong>檢查區網 IP 有沒有填錯，網關和 HA 是否在同一個區域網路。</li>
+    </ul>
+  </section>
+
+  <section class="card" aria-labelledby="h-privacy">
+    <h2 id="h-privacy"><span class="tile sm" aria-hidden="true"><svg><use href="#i-shield"/></svg></span>隱私說明</h2>
+    <ul>
+      <li>你在 HA 填的網關 ID、帳號和標籤，會送到渥屋家庭的「金鑰代送站」做核對：這台網關是不是這個帳號的、名稱裡有沒有這組標籤。通過後只回傳這台網關和它底下設備需要的資料。</li>
+      <li>代送站只做核對，不保存你家的資料：不存帳號、標籤、金鑰，也不存設備狀態。它只暫時記下「失敗了幾次」來擋亂猜（不含帳號和標籤，時間過了就清掉），以及同型號設備共用的功能規格，裡面沒有你家設備的狀態或名稱。</li>
+      <li>你的區網 IP 不會送出，只留在 HA，用來確認 HA 連到的確實是這台網關。</li>
+      <li>代送站不回傳家庭、成員、位置或場景。</li>
+      <li>本頁是單一檔案，打開後不會連到任何網站；標籤只在你的瀏覽器裡產生，也不會被記住。</li>
+    </ul>
+  </section>
+
+  <footer>woowtech home · 安裝人員設定頁</footer>
+</div>
+
+<script>
+'use strict';
+// Tag generator: a top-level pure function so it can be tested outside the browser (node + webcrypto).
+// Rules match the key broker: 12..32 chars of [A-Za-z0-9] with at least 8 distinct characters.
+var TAG_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+var TAG_LENGTH = 12;
+var TAG_MIN_DISTINCT = 8;
+
+function generateTag() {
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('no-secure-random');
+  }
+  var buf = new Uint8Array(32);
+  for (;;) {
+    var out = '';
+    while (out.length < TAG_LENGTH) {
+      crypto.getRandomValues(buf);
+      for (var i = 0; i < buf.length && out.length < TAG_LENGTH; i++) {
+        // 248 = 62 * 4: dropping bytes >= 248 keeps every character equally likely (no modulo bias).
+        if (buf[i] < 248) out += TAG_ALPHABET.charAt(buf[i] % 62);
+      }
+    }
+    var seen = {};
+    var distinct = 0;
+    for (var j = 0; j < out.length; j++) {
+      if (!seen[out.charAt(j)]) { seen[out.charAt(j)] = true; distinct++; }
+    }
+    // The broker rejects tags with fewer than 8 distinct characters; draw again (rare).
+    if (distinct >= TAG_MIN_DISTINCT) return out;
+  }
+}
+
+function boot() {
+  var MAX_ROWS = 10;
+  var rowsEl = document.getElementById('rows');
+  var addBtn = document.getElementById('add');
+  var statusEl = document.getElementById('status');
+  var exampleEl = document.getElementById('example');
+  var tags = [];
+  var statusTimer = null;
+
+  function say(msg, isErr) {
+    statusEl.textContent = msg;
+    statusEl.className = isErr ? 'err' : '';
+    if (statusTimer) clearTimeout(statusTimer);
+    statusTimer = isErr ? null : setTimeout(function () { statusEl.textContent = ''; }, 4000);
+  }
+
+  function copyText(text, label) {
+    function fallback() {
+      // file:// pages and older browsers may lack the async clipboard API.
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      say(ok ? label + '已複製' : '這個瀏覽器不能自動複製，請點一下上面的標籤選取後手動複製', !ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () { say(label + '已複製'); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function el(tag, attrs, text) {
+    var e = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+    }
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function icon(name) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var s = document.createElementNS(ns, 'svg');
+    s.setAttribute('class', 'i');
+    s.setAttribute('aria-hidden', 'true');
+    var u = document.createElementNS(ns, 'use');
+    u.setAttribute('href', '#i-' + name);
+    s.appendChild(u);
+    return s;
+  }
+
+  function button(iconName, text, aria, onClick) {
+    var b = el('button', { type: 'button', 'class': 'btn', 'aria-label': aria });
+    b.appendChild(icon(iconName));
+    b.appendChild(document.createTextNode(text));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function render() {
+    while (rowsEl.firstChild) rowsEl.removeChild(rowsEl.firstChild);
+    tags.forEach(function (tag, idx) {
+      var n = idx + 1;
+      var row = el('div', { 'class': 'tagrow' });
+      var head = el('div', { 'class': 'rowhead' });
+      head.appendChild(el('strong', null, '網關 ' + n));
+      if (tags.length > 1) {
+        head.appendChild(button('close', '移除', '移除網關 ' + n, function () {
+          tags.splice(idx, 1);
+          render();
+        }));
+      }
+      row.appendChild(head);
+      row.appendChild(el('span', { 'class': 'bigtag', id: 'tag-' + n, 'data-tag': tag }, '#' + tag));
+      var actions = el('div', { 'class': 'actions' });
+      actions.appendChild(button('copy', '複製 #標籤', '複製網關 ' + n + ' 的 #標籤，貼到 App', function () {
+        copyText('#' + tag, '網關 ' + n + ' 的 #標籤');
+      }));
+      actions.appendChild(button('copy', '複製標籤（不含 #）', '複製網關 ' + n + ' 的標籤（不含 #），填進 HA', function () {
+        copyText(tag, '網關 ' + n + ' 的標籤（不含 #）');
+      }));
+      actions.appendChild(button('refresh', '重新產生', '重新產生網關 ' + n + ' 的標籤', function () {
+        tags[idx] = generateTag();
+        render();
+        say('已重新產生網關 ' + n + ' 的標籤；如果舊的已經貼進 App，請用新的重做第 2 步');
+      }));
+      row.appendChild(actions);
+      rowsEl.appendChild(row);
+    });
+    addBtn.disabled = tags.length >= MAX_ROWS;
+    exampleEl.textContent = '客廳網關 #' + tags[0];
+  }
+
+  addBtn.addEventListener('click', function () {
+    if (tags.length >= MAX_ROWS) return;
+    tags.push(generateTag());
+    render();
+    if (tags.length >= MAX_ROWS) say('一次最多 ' + MAX_ROWS + ' 台；這幾台設定完後，重新整理本頁再繼續');
+  });
+
+  try {
+    tags.push(generateTag());
+  } catch (e) {
+    addBtn.disabled = true;
+    say('這個瀏覽器沒有安全的亂數功能，不能產生標籤。請改用新版的 Chrome、Safari、Edge 或 Firefox。', true);
+    exampleEl.textContent = '客廳網關 #（無法產生標籤）';
+    return;
+  }
+  render();
+}
+
+if (typeof document !== 'undefined') boot();
+</script>
+</body>
+</html>

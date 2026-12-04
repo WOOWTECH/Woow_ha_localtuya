@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import asyncio
+import copy
 import errno
 import logging
 import time
@@ -18,6 +19,7 @@ from homeassistant.helpers.dispatcher import (
     dispatcher_send,
 )
 
+from . import relay_support
 from .core.cloud_api import TuyaCloudApi
 from .core.pytuya import (
     ContextualLogger,
@@ -33,6 +35,7 @@ from .core.pytuya.parser import DecodeError
 from .const import (
     ATTR_UPDATED_AT,
     CONF_GATEWAY_ID,
+    CONF_GATEWAYS,
     CONF_LOCAL_KEY,
     CONF_NODE_ID,
     CONF_NO_CLOUD,
@@ -84,8 +87,11 @@ def reconnect_delay(
 class HassLocalTuyaData(NamedTuple):
     """LocalTuya data stored in homeassistant data object."""
 
+    # TuyaCloudApi, or the key broker client (same interface) in relay mode.
     cloud_data: TuyaCloudApi
     devices: dict[str, TuyaDevice]
+    # Relay mode only: rate-limited gateway key refresh (relay_support).
+    relay: Any = None
 
 
 class TuyaDevice(TuyaListener, ContextualLogger):
@@ -585,8 +591,51 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
         self._task_shutdown_entities = None
 
+    async def _update_local_key_relay(self):
+        """Ask the key broker for this device's gateway key and store a changed one.
+
+        A re-paired gateway gets a new local key; its children are still
+        configured with the old one. The refresh is shared by all children of
+        the gateway (relay_support.RelayKeyRefresher) and the new key is
+        written to all of them in one update, so the entry reloads once.
+        """
+        gateways = {g[CONF_GATEWAY_ID] for g in self._entry.data.get(CONF_GATEWAYS, [])}
+        gw_id = self._device_config.device_config.get(CONF_GATEWAY_ID)
+        if gw_id not in gateways and self.id in gateways:
+            gw_id = self.id
+        refresher = self._hass_entry.relay
+        if gw_id not in gateways or refresher is None:
+            return self.info("Ensure that localkey hasn't changed and it's correct")
+
+        self.info("Trying to update local-key...")
+        new_key = await refresher.refresh(gw_id)
+        if not new_key or new_key == self.local_key:
+            return
+
+        new_data = copy.deepcopy(dict(self._entry.data))
+        members = relay_support.children_membership(refresher.api, gw_id)
+        changed = False
+        for dev_id, dev in new_data[CONF_DEVICES].items():
+            if dev.get(CONF_GATEWAY_ID) != gw_id and dev_id != gw_id:
+                continue
+            if dev.get(CONF_LOCAL_KEY) != new_key:
+                dev[CONF_LOCAL_KEY] = new_key
+                changed = True
+            if (node := members.get(dev_id)) and dev.get(CONF_NODE_ID) != node:
+                dev[CONF_NODE_ID] = node
+                changed = True
+
+        self.local_key = new_key
+        if not changed:
+            return
+        new_data[ATTR_UPDATED_AT] = str(int(time.time() * 1000))
+        self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+        self.info("Local-key has been updated")
+
     async def _update_local_key(self):
         """Retrieve updated local_key from Cloud API and update the config_entry."""
+        if relay_support.is_relay_entry(self._entry.data):
+            return await self._update_local_key_relay()
         if self._entry.data.get(CONF_NO_CLOUD, True):
             return self.info("Ensure that localkey hasn't changed and it's correct")
 

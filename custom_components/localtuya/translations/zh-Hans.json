@@ -16,7 +16,7 @@
             "empty_dps": "成功连接到设备，但未找到数据点。请重新设置。如果问题持续存在，欢迎在GitHub创建新issue一起讨论（请记得调试日志）。"
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "云服务API账户配置",
                 "description": "配置用于连接Tuya云服务API的账户信息。",
                 "data": {
@@ -99,7 +99,7 @@
             },
             "configure_device": {
                 "title": "配置设备连接信息",
-                "description": "请填写缺失的设备信息{for_device}以便LocalTuya连接到设备。",
+                "description": "请填写缺失的设备信息{for_device}以便woowtech home连接到设备。",
                 "data": {
                     "friendly_name": "设备名称",
                     "host": "设备IP地址",
@@ -119,7 +119,7 @@
             },
             "device_setup_method": {
                 "title": "配置设备实体",
-                "description": "LocalTuya将尝试自动发现其余配置内容。如果此方法无法适用于你的设备，或你希望自行调整设置，请选择`手动配置设备实体`选项。",
+                "description": "woowtech home将尝试自动发现其余配置内容。如果此方法无法适用于你的设备，或你希望自行调整设置，请选择`手动配置设备实体`选项。",
                 "menu_options": {
                     "auto_configure_device":"自动发现设备实体",
                     "pick_entity_type": "手动配置设备实体",
@@ -275,7 +275,7 @@
             },
             "add_gateway": {
                 "title": "上架网关子设备",
-                "description": "输入已在 (OEM) Tuya App 配对好的 Zigbee/BLE 网关的局域网 IP。LocalTuya 会从 UDP 广播识别网关，再通过 Cloud API 取得它的 local key 与子设备清单，并自动配置每一个子设备。网关本身不会被加入。",
+                "description": "输入已在 (OEM) Tuya App 配对好的 Zigbee/BLE 网关的局域网 IP。woowtech home 会从 UDP 广播识别网关，再通过 Cloud API 取得它的 local key 与子设备清单，并自动配置每一个子设备。网关本身不会被加入。",
                 "data": {
                     "host": "网关 IP",
                     "gwId": "（可选）网关 Device ID，网关没有广播时填写"
@@ -286,5 +286,5 @@
             "onboard_gateway": "正在連線網關並逐一讀取子設備。子設備多的網關回應較慢，這可能需要數分鐘。"
         }
     },
-    "title": "LocalTuya"
+    "title": "woowtech home"
 }

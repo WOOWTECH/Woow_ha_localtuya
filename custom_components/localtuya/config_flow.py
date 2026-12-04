@@ -5,6 +5,7 @@ import errno
 import logging
 import time
 import copy
+import hashlib
 from importlib import import_module
 from functools import partial
 from collections.abc import Coroutine
@@ -23,6 +24,7 @@ import voluptuous as vol
 from homeassistant import exceptions
 from homeassistant.core import callback, HomeAssistant
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
+from homeassistant.data_entry_flow import section
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
@@ -42,6 +44,7 @@ from homeassistant.const import (
     EntityCategory,
 )
 
+from . import relay_support
 from .coordinator import HassLocalTuyaData
 from .core import pytuya
 from .core.pytuya import TIMEOUT_CONNECT
@@ -57,16 +60,20 @@ from .core.helpers import (
     manual_dps_for_category,
     WRITE_ONLY_MARKER,
 )
+from .relay_support import RelayError, is_relay_entry
 from .const import (
     ATTR_UPDATED_AT,
     CONF_ADD_DEVICE,
     CONF_ADD_GATEWAY,
+    CONF_CLOUD_MODE,
     CONF_CONFIGURE_CLOUD,
     CONF_DPS_STRINGS,
     CONF_EDIT_DEVICE,
     CONF_ENABLE_ADD_ENTITIES,
     CONF_ENABLE_DEBUG,
     CONF_GATEWAY_ID,
+    CONF_GATEWAYS,
+    CONF_LEGACY_CLOUD,
     CONF_LOCAL_KEY,
     CONF_MANUAL_DPS,
     CONF_MODEL,
@@ -75,16 +82,23 @@ from .const import (
     CONF_PRODUCT_KEY,
     CONF_PRODUCT_NAME,
     CONF_PROTOCOL_VERSION,
+    CONF_RELAY_ACCOUNT,
+    CONF_RELAY_TAG,
+    CONF_RELAY_URL,
     CONF_RESET_DPIDS,
     CONF_TUYA_GWID,
     CONF_TUYA_IP,
     CONF_TUYA_VERSION,
     CONF_USER_ID,
+    CLOUD_MODE_RELAY,
     DATA_DISCOVERY,
     DEFAULT_CATEGORIES,
+    DEFAULT_RELAY_URL,
     DOMAIN,
     ENTITY_CATEGORY,
     PLATFORMS,
+    PRODUCT_NAME,
+    RELAY_UNIQUE_ID,
     SUPPORTED_PROTOCOL_VERSIONS,
     CONF_DEVICE_SLEEP_TIME,
 )
@@ -111,6 +125,24 @@ CONFIGURE_MENU = [
     CONF_EDIT_DEVICE,
     CONF_CONFIGURE_CLOUD,
 ]
+
+# A relay-mode entry has no cloud credentials to manage; its gateways are added
+# through the relay step instead of the by-IP one.
+RELAY_CONFIGURE_MENU = [
+    CONF_ADD_DEVICE,
+    "add_relay_gateway",
+    CONF_EDIT_DEVICE,
+]
+
+# The four inputs per gateway. The LAN IP never leaves Home Assistant.
+RELAY_GATEWAY_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_GATEWAY_ID): cv.string,
+        vol.Required(CONF_RELAY_ACCOUNT): cv.string,
+        vol.Required(CONF_RELAY_TAG): cv.string,
+        vol.Required(CONF_HOST): cv.string,
+    }
+)
 
 ADD_GATEWAY_SCHEMA = vol.Schema(
     {
@@ -205,7 +237,103 @@ DOC_URLS = {
 }
 
 
-class LocaltuyaConfigFlow(ConfigFlow, domain=DOMAIN):
+class RelayGatewayMixin:
+    """Ask for one gateway's four inputs and onboard it; shared by the setup and options flows.
+
+    The broker check, the LAN check and the sub-device onboarding can take
+    minutes on a big hub, so they run as a background task behind a progress
+    step (see LocalTuyaOptionsFlowHandler.async_step_add_gateway for why).
+    """
+
+    _gateway_task: asyncio.Task | None = None
+    _gateway_result: dict | None = None
+    _relay_record: dict | None = None
+
+    def _relay_base_url(self) -> str:
+        raise NotImplementedError
+
+    def _relay_live_devices(self) -> dict:
+        """Connections that already exist (never to be duplicated); none while setting up."""
+        return {}
+
+    def _relay_gateway_form(
+        self, step_id: str, user_input=None, errors=None, placeholders=None
+    ):
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=schema_suggested_values(
+                RELAY_GATEWAY_SCHEMA, **(user_input or {})
+            ),
+            errors=errors or {},
+            # Every error string may use these; an unfilled one would show as a raw {name}.
+            description_placeholders={
+                "gw_id": "",
+                "details": "",
+                "ex": "",
+                **(placeholders or {}),
+            },
+        )
+
+    async def _relay_gateway_step(
+        self, step_id: str, result_step_id: str, user_input=None
+    ):
+        if self._gateway_task is not None:
+            if not self._gateway_task.done():
+                return self.async_show_progress(
+                    step_id=step_id,
+                    progress_action="onboard_gateway",
+                    progress_task=self._gateway_task,
+                )
+            return self.async_show_progress_done(next_step_id=result_step_id)
+
+        if user_input is None:
+            return self._relay_gateway_form(step_id)
+
+        record, error = relay_support.clean_gateway_input(user_input)
+        if error:
+            return self._relay_gateway_form(step_id, record, {"base": error})
+
+        self._relay_record = record
+        self._gateway_task = self.hass.async_create_task(
+            self._async_onboard_relay_gateway(record)
+        )
+        return self.async_show_progress(
+            step_id=step_id,
+            progress_action="onboard_gateway",
+            progress_task=self._gateway_task,
+        )
+
+    async def _async_onboard_relay_gateway(self, record: dict):
+        """Background half of the gateway step; always stores an outcome."""
+        gw_id = record[CONF_GATEWAY_ID]
+        try:
+            self._gateway_result = await onboard_relay_gateway(
+                self.hass, self._relay_base_url(), record, self._relay_live_devices()
+            )
+        except asyncio.CancelledError:
+            self._gateway_result = {"error": "unknown", "gw_id": gw_id}
+            raise
+        except Exception as ex:  # pylint: disable=broad-except
+            # Only the type: the message of a failed request is not ours to vouch for.
+            _LOGGER.error("Gateway onboarding failed: %s", type(ex).__name__)
+            self._gateway_result = {"error": "unknown", "gw_id": gw_id}
+
+    def _relay_take_result(self) -> tuple[dict | None, dict]:
+        """Return (result, record) once, clearing the task state for the next gateway."""
+        result, self._gateway_result = self._gateway_result, None
+        record, self._relay_record = self._relay_record or {}, None
+        self._gateway_task = None
+        return result, record
+
+    def _relay_failure_form(self, step_id: str, result: dict | None, record: dict):
+        err = (result or {}).get("error", "unknown")
+        # Only the one message that names the gateway gets its id; a failed
+        # verification repeats nothing about what was typed.
+        placeholders = {"gw_id": result["gw_id"]} if err == "no_sub_devices" else {}
+        return self._relay_gateway_form(step_id, record, {"base": err}, placeholders)
+
+
+class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
     """Handle a config flow for LocalTuya integration."""
 
     VERSION = ENTRIES_VERSION
@@ -218,9 +346,123 @@ class LocaltuyaConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self):
         """Initialize a new LocaltuyaConfigFlow."""
+        self._relay_url = DEFAULT_RELAY_URL
+        # What the relay-mode entry will hold: filled in one gateway at a time.
+        self._relay_data: dict = {CONF_GATEWAYS: [], CONF_DEVICES: {}}
+        self._relay_summary: dict = {}
+
+    def _relay_base_url(self) -> str:
+        return self._relay_url
 
     async def async_step_user(self, user_input=None):
-        """Handle the initial step."""
+        """Start with the gateway inputs, regardless of HA's deprecated advanced flag."""
+        return await self.async_step_gateway(user_input)
+
+    def _relay_gateway_form(
+        self, step_id: str, user_input=None, errors=None, placeholders=None
+    ):
+        result = super()._relay_gateway_form(step_id, user_input, errors, placeholders)
+        if not self._relay_data[CONF_GATEWAYS]:
+            # Optional at schema level so a legacy user can select that path
+            # without dummy gateway values. clean_gateway_input still requires
+            # all four values when the broker path is submitted.
+            schema = vol.Schema(
+                {
+                    **{
+                        vol.Optional(str(k)): v
+                        for k, v in RELAY_GATEWAY_SCHEMA.schema.items()
+                    },
+                    vol.Optional("advanced"): section(
+                        vol.Schema(
+                            {
+                                vol.Optional(
+                                    CONF_RELAY_URL, default=self._relay_url
+                                ): cv.string,
+                                vol.Optional(CONF_LEGACY_CLOUD, default=False): bool,
+                            }
+                        ),
+                        {"collapsed": True},
+                    ),
+                }
+            )
+            result["data_schema"] = schema_suggested_values(
+                schema, **(user_input or {})
+            )
+        return result
+
+    def _relay_entry_exists(self) -> bool:
+        return any(
+            is_relay_entry(entry.data) for entry in self._async_current_entries()
+        )
+
+    async def async_step_gateway(self, user_input=None):
+        """Ask for one gateway's four inputs."""
+        if (
+            user_input is not None
+            and self._gateway_task is None
+            and not self._relay_data[CONF_GATEWAYS]
+        ):
+            advanced = user_input.get("advanced", {})
+            if advanced.get(CONF_LEGACY_CLOUD):
+                return await self.async_step_legacy_cloud()
+            url = relay_support.normalize_relay_url(
+                advanced.get(CONF_RELAY_URL) or self._relay_url
+            )
+            if not url:
+                return self._relay_gateway_form(
+                    "gateway", user_input, {"base": "invalid_relay_url"}
+                )
+            self._relay_url = url
+        # One relay entry holds every gateway; more are added from its options.
+        if not self._relay_data[CONF_GATEWAYS]:
+            if self._relay_entry_exists():
+                return self.async_abort(reason="relay_already_configured")
+            await self.async_set_unique_id(RELAY_UNIQUE_ID)
+            self._abort_if_unique_id_configured()
+        return await self._relay_gateway_step("gateway", "gateway_result", user_input)
+
+    async def async_step_gateway_result(self, user_input=None):
+        """Report what the background onboarding found, then offer another gateway."""
+        result, record = self._relay_take_result()
+        if result is None or "error" in result:
+            return self._relay_failure_form("gateway", result, record)
+
+        gw_id = record[CONF_GATEWAY_ID]
+        known = {g[CONF_GATEWAY_ID] for g in self._relay_data[CONF_GATEWAYS]}
+        if not result["devices"] and gw_id not in known:
+            return self._relay_gateway_form(
+                "gateway",
+                record,
+                {"base": "no_devices_added"},
+                relay_summary_placeholders(result),
+            )
+
+        self._relay_data = relay_support.merge_relay_gateway(
+            self._relay_data, record, result
+        )
+        self._relay_summary = relay_summary_placeholders(result)
+        return await self.async_step_gateway_added()
+
+    async def async_step_gateway_added(self, user_input=None):
+        """Offer to add another gateway or finish. (Home Assistant needs a method per step id.)"""
+        return self.async_show_menu(
+            step_id="gateway_added",
+            menu_options=["gateway", "finish"],
+            description_placeholders=self._relay_summary,
+        )
+
+    async def async_step_finish(self, user_input=None):
+        """Create the entry with every gateway entered so far."""
+        data = {
+            CONF_CLOUD_MODE: CLOUD_MODE_RELAY,
+            CONF_RELAY_URL: self._relay_url,
+            CONF_NO_CLOUD: False,
+            **self._relay_data,
+        }
+        return self.async_create_entry(title=PRODUCT_NAME, data=data)
+
+    async def async_step_legacy_cloud(self, user_input=None):
+        """The pre-broker setup: the user's own cloud project credentials, or no cloud at all."""
         errors = {}
         placeholders = {}
         if user_input is not None:
@@ -245,7 +487,7 @@ class LocaltuyaConfigFlow(ConfigFlow, domain=DOMAIN):
         defaults.update(user_input or {})
 
         return self.async_show_form(
-            step_id="user",
+            step_id="legacy_cloud",
             data_schema=schema_suggested_values(CLOUD_CONFIGURE_SCHEMA, **defaults),
             errors=errors,
             description_placeholders=placeholders,
@@ -273,7 +515,7 @@ class LocaltuyaConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class LocalTuyaOptionsFlowHandler(OptionsFlow):
+class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
     """Handle options flow for LocalTuya integration."""
 
     def __init__(self, config_entry: ConfigEntry):
@@ -293,6 +535,13 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         self.template_device = None
         self._gateway_task: asyncio.Task | None = None
         self._gateway_result: dict | None = None
+        self._relay_pending: tuple[dict, dict] | None = None
+
+    def _relay_base_url(self) -> str:
+        return relay_support.relay_url_of(self.config_entry.data)
+
+    def _relay_live_devices(self) -> dict:
+        return self.localtuya_data.devices
 
     @property
     def localtuya_data(self) -> HassLocalTuyaData:
@@ -304,12 +553,18 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         """Manage basic options."""
-        configure_menu = CONFIGURE_MENU.copy()
+        relay = is_relay_entry(self.config_entry.data)
+        configure_menu = (RELAY_CONFIGURE_MENU if relay else CONFIGURE_MENU).copy()
         # Remove Reconfigure existing device option if there is no existed devices.
         if not self.config_entry.data[CONF_DEVICES]:
             configure_menu.pop(configure_menu.index(CONF_EDIT_DEVICE))
 
-        if not self.config_entry.data.get(CONF_NO_CLOUD, True):
+        if relay:
+            # The broker is not asked at startup, so this is what fills the list.
+            self.hass.async_create_task(
+                relay_support.refresh_device_list(self.cloud_data)
+            )
+        elif not self.config_entry.data.get(CONF_NO_CLOUD, True):
             self.hass.async_create_task(self.cloud_data.async_get_devices_list())
 
         return self.async_show_menu(step_id="init", menu_options=configure_menu)
@@ -439,6 +694,9 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         HTTP request open for the whole time, and whoever gave up first (a
         proxy, the browser) cancelled the onboarding halfway through.
         """
+        if is_relay_entry(self.config_entry.data):
+            return await self.async_step_add_relay_gateway(user_input)
+
         if self._gateway_task is not None:
             if not self._gateway_task.done():
                 return self.async_show_progress(
@@ -510,56 +768,49 @@ class LocalTuyaOptionsFlowHandler(OptionsFlow):
         self, host: str, gw_id: str, found: dict | None
     ):
         """Enumerate the gateway's children and validate each of them."""
-        version = str(found.get(CONF_TUYA_VERSION, "auto")) if found else "auto"
-        product_key = found.get("productKey") if found else None
-
-        await self.cloud_data.async_get_devices_list(force_update=True)
-        cloud_devs = self.cloud_data.device_list
-        if gw_id not in cloud_devs:
-            self._gateway_result = {"error": "gateway_not_in_cloud", "gw_id": gw_id}
-            return
-        children = gateway_children(gw_id, cloud_devs)
-        if not children:
-            self._gateway_result = {"error": "no_sub_devices", "gw_id": gw_id}
-            return
-
-        # Pull DP specs only for the children, not the whole account.
-        await asyncio.gather(
-            *(
-                self.cloud_data.async_get_device_functions(dev_id)
-                for dev_id in children
-            ),
-            return_exceptions=True,
+        self._gateway_result = await onboard_gateway_children(
+            self.hass, self.localtuya_data, host, gw_id, found
         )
-        discovered_children = discovered_from_gateway(
-            host, gw_id, version, product_key, children
-        )
-        session = GatewaySession(self.localtuya_data, host)
-        await session.open(gw_id, cloud_devs[gw_id].get(CONF_LOCAL_KEY), version)
-        if session.connected and version == "auto":
-            version = str(session._interface.version)
-            for child in discovered_children.values():
-                child[CONF_TUYA_VERSION] = version
-        try:
-            devices, fails = await setup_localtuya_devices(
-                self.hass,
-                self.localtuya_data,
-                discovered_children,
-                cloud_devs,
-                log_fails=True,
-            )
-        finally:
-            await session.close()
 
-        self._gateway_result = {
-            "devices": devices,
-            "fails": fails,
-            "gw_name": cloud_devs[gw_id].get(CONF_NAME, gw_id),
-            "gw_id": gw_id,
-            "host": host,
-            "version": version,
-            "total": len(children),
+    async def async_step_add_relay_gateway(self, user_input=None):
+        """Add a gateway (or update one) by its four inputs, in a relay-mode entry."""
+        return await self._relay_gateway_step(
+            "add_relay_gateway", "relay_gateway_result", user_input
+        )
+
+    async def async_step_relay_gateway_result(self, user_input=None):
+        """Report what the background onboarding found and ask to apply it."""
+        result, record = self._relay_take_result()
+        if result is None or "error" in result:
+            return self._relay_failure_form("add_relay_gateway", result, record)
+
+        known = {
+            g[CONF_GATEWAY_ID] for g in self.config_entry.data.get(CONF_GATEWAYS, [])
         }
+        if not result["devices"] and record[CONF_GATEWAY_ID] not in known:
+            return self._relay_gateway_form(
+                "add_relay_gateway",
+                record,
+                {"base": "no_devices_added"},
+                relay_summary_placeholders(result),
+            )
+
+        # Applied on confirm: nothing is written (and the entry is not reloaded) before.
+        self._relay_pending = (record, result)
+        return self.async_show_form(
+            step_id="relay_gateway_confirm",
+            description_placeholders=relay_summary_placeholders(result),
+        )
+
+    async def async_step_relay_gateway_confirm(self, user_input=None):
+        """Store the gateway and its new sub-devices in the entry."""
+        pending, self._relay_pending = self._relay_pending, None
+        if pending is None:
+            return await self.async_step_add_relay_gateway()
+        record, result = pending
+        return self._update_entry(
+            relay_support.merge_relay_gateway(self.config_entry.data, record, result)
+        )
 
     async def async_step_gateway_result(self, user_input=None):
         """Report what the background onboarding found."""
@@ -1094,6 +1345,30 @@ class EmptyDpsList(exceptions.HomeAssistantError):
     """Error to indicate no datapoints found."""
 
 
+ONBOARDING_FAILURES = {
+    "empty_dps": "No data points received; wake the device and try again.",
+    "timeout": "The device did not respond in time; check its connection and try again.",
+    "cannot_connect": "Cannot connect to the device through this gateway.",
+    "invalid_auth": "The device did not accept the local key.",
+    "read_failed": "The device data could not be read.",
+    "invalid_metadata": "The device specifications could not be mapped to entities.",
+    "no_entity_mapping": "No supported entity definition matches this device's data points.",
+}
+
+
+def onboarding_failure_code(error: Exception) -> str:
+    """Classify a failed child without exposing an exception's payload."""
+    if isinstance(error, EmptyDpsList):
+        return "empty_dps"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, InvalidAuth):
+        return "invalid_auth"
+    if isinstance(error, (CannotConnect, OSError)):
+        return "cannot_connect"
+    return "read_failed"
+
+
 async def setup_localtuya_devices(
     hass: HomeAssistant,
     localtuya_data: HassLocalTuyaData,
@@ -1107,12 +1382,21 @@ async def setup_localtuya_devices(
     devices = {}
     fails = {}
 
-    def update_fails(dev_id: str, reason: str, msg: str = None):
-        name = devices_cloud_data[dev_id].get(CONF_NAME, dev_id)
-        fails.update({dev_id: {"name": name, "reason": reason}})
+    def update_fails(dev_id: str, reason_code: str):
+        cloud_device = devices_cloud_data[dev_id]
+        fails[dev_id] = {
+            "name": cloud_device.get(CONF_NAME, dev_id),
+            "reason": ONBOARDING_FAILURES[reason_code],
+            "reason_code": reason_code,
+            "category": cloud_device.get("category"),
+            # Cloud availability is only a hint; it does not prove LAN reachability.
+            "cloud_online": cloud_device.get("online"),
+        }
         if log_fails:
-            msg = f"[ name: {name} — id: {dev_id} — reason: {reason or repr(reason)}]"
-            _LOGGER.warning(f"Failed to configure device: {msg}")
+            device_hash = hashlib.sha256(dev_id.encode()).hexdigest()[:8]
+            _LOGGER.warning(
+                "Could not configure device %s: %s", device_hash, reason_code
+            )
 
     # To avoid duplicated entities we will get all devices in every hub.
     entries = hass.config_entries.async_entries(DOMAIN)
@@ -1174,7 +1458,7 @@ async def setup_localtuya_devices(
     for dev_cfg, result in zip(devices_cfg, results):
         dev_id = dev_cfg.get(CONF_DEVICE_ID)
         if not isinstance(result, dict):
-            update_fails(dev_id, result)
+            update_fails(dev_id, onboarding_failure_code(result))
             continue
         devices.update({dev_id: {**dev_cfg, **result}})
 
@@ -1184,12 +1468,18 @@ async def setup_localtuya_devices(
         dev_data[DEVICE_CLOUD_DATA] = devices_cloud_data[dev_id]
         dev_entites = None  # must not carry over from the previous device
         if category and (dps_strings := dev_data.get(CONF_DPS_STRINGS, False)):
-            dev_entites = gen_localtuya_entities(dev_data, category)
+            try:
+                dev_entites = gen_localtuya_entities(dev_data, category)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                # A malformed product spec must not discard healthy siblings.
+                devices.pop(dev_id)
+                update_fails(dev_id, "invalid_metadata")
+                continue
 
         # Configure entities fails
         if not dev_entites:
             devices.pop(dev_id)
-            update_fails(dev_id, f"no configured entities: {dev_entites} - {category}")
+            update_fails(dev_id, "no_entity_mapping")
             continue
 
         # Add configured entities
@@ -1751,6 +2041,212 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     return {
         CONF_DPS_STRINGS: dps_string_list(detected_dps, cloud_dp_codes),
         CONF_PROTOCOL_VERSION: conf_protocol,
+    }
+
+
+async def onboard_gateway_children(
+    hass: HomeAssistant,
+    runtime: HassLocalTuyaData,
+    host: str,
+    gw_id: str,
+    found: dict | None,
+    *,
+    version: str | None = None,
+    refresh_cloud: bool = True,
+) -> dict:
+    """Enumerate a gateway's children and validate each; return the outcome.
+
+    `version` is the LAN protocol when the caller already proved it. The relay
+    path passes `refresh_cloud=False`: its onboarding has just fetched the list,
+    and asking the broker again would only spend one of its rate-limited calls.
+    """
+    if version is None:
+        version = str(found.get(CONF_TUYA_VERSION, "auto")) if found else "auto"
+    product_key = found.get("productKey") if found else None
+
+    cloud = runtime.cloud_data
+    if refresh_cloud:
+        await cloud.async_get_devices_list(force_update=True)
+    cloud_devs = cloud.device_list
+    if gw_id not in cloud_devs:
+        return {"error": "gateway_not_in_cloud", "gw_id": gw_id}
+    children = gateway_children(gw_id, cloud_devs)
+    if not children:
+        return {"error": "no_sub_devices", "gw_id": gw_id}
+
+    # Pull DP specs only for the children, not the whole account.
+    await asyncio.gather(
+        *(cloud.async_get_device_functions(dev_id) for dev_id in children),
+        return_exceptions=True,
+    )
+    discovered_children = discovered_from_gateway(
+        host, gw_id, version, product_key, children
+    )
+    session = GatewaySession(runtime, host)
+    await session.open(gw_id, cloud_devs[gw_id].get(CONF_LOCAL_KEY), version)
+    if session.connected and version == "auto":
+        version = str(session._interface.version)
+        for child in discovered_children.values():
+            child[CONF_TUYA_VERSION] = version
+    try:
+        devices, fails = await setup_localtuya_devices(
+            hass,
+            runtime,
+            discovered_children,
+            cloud_devs,
+            log_fails=True,
+        )
+    finally:
+        await session.close()
+
+    return {
+        "devices": devices,
+        "fails": fails,
+        "gw_name": cloud_devs[gw_id].get(CONF_NAME, gw_id),
+        "gw_id": gw_id,
+        "host": host,
+        "version": version,
+        "total": len(children),
+    }
+
+
+GATEWAY_PROBE_ATTEMPTS = 2
+
+
+class GatewayProbeError(Exception):
+    """The device at the typed IP is not the gateway; `.code` is the form error key."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+async def probe_gateway(
+    live_devices: dict,
+    host: str,
+    gw_id: str,
+    local_key: str,
+    discovered: dict | None,
+) -> str:
+    """Return the LAN protocol version once `host` has proved to be `gw_id` under `local_key`.
+
+    The IP is how Home Assistant tells gateways apart, and it is never sent to
+    the broker, so this is the only check that the user typed the right one.
+    Two independent proofs: a UDP announcement from that IP under another id
+    rules it out at once; and the device must complete the handshake with the
+    broker's key (3.4/3.5 negotiate a session key only the right key allows).
+    """
+    found = find_discovered_by_ip(discovered, host)
+    if found and found.get(CONF_TUYA_GWID) and found[CONF_TUYA_GWID] != gw_id:
+        raise GatewayProbeError("wrong_device_at_ip")
+
+    live = live_devices.get(host)
+    if live is not None and getattr(live, "local_key", None) == local_key:
+        # Home Assistant already talks to it with this very key: a second
+        # client could knock the live connection off a hub that allows few.
+        live_ver = getattr(getattr(live, "_interface", None), "version", None)
+        if getattr(live, "connected", False) and live_ver:
+            return str(live_ver)
+
+    announced = found.get(CONF_TUYA_VERSION) if found else None
+    versions = [str(announced)] if announced else list(GATEWAY_PROBE_VERSIONS)
+    reached = False
+    for attempt in range(1, GATEWAY_PROBE_ATTEMPTS + 1):
+        for ver in versions:
+            try:
+                async with asyncio.timeout(TIMEOUT_CONNECT + 2):
+                    iface = await pytuya.connect(
+                        host, gw_id, local_key, float(ver), False
+                    )
+            except Exception as ex:  # pylint: disable=broad-except
+                _LOGGER.debug("Gateway probe %s on %s: %s", host, ver, ex)
+                continue
+            reached = True
+            try:
+                if await verify_gateway_protocol(iface, ver):
+                    if float(ver) < 3.4:
+                        # A 3.3 heartbeat ACK is unencrypted. Only a decoded
+                        # status response proves possession of the broker key.
+                        try:
+                            response = await iface.exchange(pytuya.CMDType.DP_QUERY)
+                        except Exception:  # pylint: disable=broad-except
+                            continue
+                        if (
+                            not isinstance(response, dict)
+                            or not response
+                            or "Error" in response
+                            or "Err" in response
+                        ):
+                            continue
+                    return ver
+            finally:
+                await iface.close()
+        if reached:
+            break  # something answered and it is not the gateway: waiting changes nothing
+        if attempt < GATEWAY_PROBE_ATTEMPTS:
+            # A hub with no LAN client for a while refuses the first connect.
+            await asyncio.sleep(GATEWAY_CONNECT_RETRY_DELAY)
+    raise GatewayProbeError("wrong_device_at_ip" if reached else "gateway_unreachable")
+
+
+async def onboard_relay_gateway(
+    hass: HomeAssistant, relay_url: str, record: dict, live_devices: dict
+) -> dict:
+    """Verify one gateway with the broker and on the LAN, then onboard its children.
+
+    Returns the same outcome dict as onboard_gateway_children, plus the gateway's
+    local key, or {"error": <form error key>, "gw_id": ...}.
+    """
+    gw_id = record[CONF_GATEWAY_ID]
+    host = record[CONF_HOST]
+    # A scratch client per attempt: the live one (if any) is not touched until
+    # the user confirms, and a failed attempt leaves nothing behind in it.
+    api = relay_support.create_relay_api(hass, relay_url)
+    try:
+        await api.async_onboard_gateway(
+            gw_id, record[CONF_RELAY_ACCOUNT], record[CONF_RELAY_TAG]
+        )
+    except RelayError as ex:
+        return {"error": relay_support.form_error(ex), "gw_id": gw_id}
+
+    local_key = (api.device_list.get(gw_id) or {}).get(CONF_LOCAL_KEY)
+    if not local_key:
+        return {"error": "upstream_error", "gw_id": gw_id}
+
+    discovery = hass.data.get(DOMAIN, {}).get(DATA_DISCOVERY)
+    discovered = discovery.devices if discovery else {}
+    try:
+        version = await probe_gateway(live_devices, host, gw_id, local_key, discovered)
+    except GatewayProbeError as ex:
+        return {"error": ex.code, "gw_id": gw_id}
+
+    result = await onboard_gateway_children(
+        hass,
+        HassLocalTuyaData(api, live_devices),
+        host,
+        gw_id,
+        find_discovered_by_ip(discovered, host),
+        version=version,
+        refresh_cloud=False,
+    )
+    if "error" not in result:
+        result["local_key"] = local_key
+    return result
+
+
+def relay_summary_placeholders(result: dict) -> dict:
+    """Description placeholders summarising an onboarding outcome (text lives in strings.json)."""
+    devices, fails = result["devices"], result["fails"]
+    lines = [
+        f"{d[CONF_FRIENDLY_NAME]} (node {d.get(CONF_NODE_ID)})"
+        for d in devices.values()
+    ] + [f"{f['name']}: {f['reason']}" for f in fails.values()]
+    return {
+        "gateway": f"{result['gw_name']} ({result['host']})",
+        "added": str(len(devices)),
+        "failed": str(len(fails)),
+        "skipped": str(max(result["total"] - len(devices) - len(fails), 0)),
+        "details": ("\n```\n" + "\n".join(lines) + "\n```") if lines else "",
     }
 
 

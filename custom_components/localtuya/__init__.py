@@ -29,12 +29,15 @@ from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
+from . import relay_support
+from .branding import async_setup_branding
 from .coordinator import TuyaDevice, HassLocalTuyaData, TuyaCloudApi
 from .config_flow import ENTRIES_VERSION
 from .const import (
     ATTR_UPDATED_AT,
     CONF_DEVICE_SLEEP_TIME,
     CONF_GATEWAY_ID,
+    CONF_GATEWAYS,
     CONF_MANUAL_DPS,
     CONF_NODE_ID,
     CONF_NO_CLOUD,
@@ -46,6 +49,7 @@ from .const import (
     DATA_DISCOVERY,
     DOMAIN,
     PLATFORMS,
+    PRODUCT_NAME,
 )
 
 from .core.helpers import WRITE_ONLY_MARKER
@@ -77,6 +81,7 @@ SERVICE_UPDATE_DPS_SCHEMA = vol.Schema(
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the LocalTuya integration component."""
     hass.data.setdefault(DOMAIN, {})
+    async_setup_branding(hass)
 
     current_entries = hass.config_entries.async_entries(DOMAIN)
     device_cache = {}
@@ -186,6 +191,22 @@ async def async_setup(hass: HomeAssistant, config: dict):
             if (p_key := dev_entry.get(CONF_PRODUCT_KEY)) and p_key != product_key:
                 updated = True
                 new_data[CONF_DEVICES][dev_id][CONF_PRODUCT_KEY] = product_key
+        if relay_support.is_relay_entry(entry.data):
+            # The gateway's address is also recorded with its broker inputs.
+            gateways = new_data.get(CONF_GATEWAYS, [])
+            if any(
+                gw[CONF_GATEWAY_ID] == device_id and gw.get(CONF_HOST) != device_ip
+                for gw in gateways
+            ):
+                updated = True
+                new_data[CONF_GATEWAYS] = [
+                    (
+                        {**gw, CONF_HOST: device_ip}
+                        if gw[CONF_GATEWAY_ID] == device_id
+                        else gw
+                    )
+                    for gw in gateways
+                ]
         # Update settings if something changed, otherwise try to connect. Updating
         # settings triggers a reload of the config entry, which tears down the device
         # so no need to connect in that case.
@@ -400,21 +421,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         )
         return
 
-    region = entry.data[CONF_REGION]
-    client_id = entry.data[CONF_CLIENT_ID]
-    secret = entry.data[CONF_CLIENT_SECRET]
-    user_id = entry.data[CONF_USER_ID]
-    tuya_api = TuyaCloudApi(region, client_id, secret, user_id)
-    no_cloud = entry.data.get(CONF_NO_CLOUD, True)
+    if entry.title in ("渥屋家庭 woowtech home", "LocalTuya", "localtuya"):
+        hass.config_entries.async_update_entry(entry, title=PRODUCT_NAME)
 
-    if no_cloud:
-        _LOGGER.info(f"Cloud API account not configured.")
-    else:
-        entry.async_create_background_task(
-            hass, tuya_api.async_connect(), "localtuya-cloudAPI"
+    relay_refresher = None
+    if relay_support.is_relay_entry(entry.data):
+        # Key broker mode: no cloud credentials here. The broker is not called
+        # at startup; it is asked when a gateway stops accepting its key
+        # (coordinator) or when the options flow opens.
+        tuya_api = relay_support.create_relay_api(
+            hass,
+            relay_support.relay_url_of(entry.data),
+            entry.data.get(CONF_GATEWAYS, []),
         )
+        relay_refresher = relay_support.RelayKeyRefresher(tuya_api)
+    else:
+        region = entry.data[CONF_REGION]
+        client_id = entry.data[CONF_CLIENT_ID]
+        secret = entry.data[CONF_CLIENT_SECRET]
+        user_id = entry.data[CONF_USER_ID]
+        tuya_api = TuyaCloudApi(region, client_id, secret, user_id)
+        no_cloud = entry.data.get(CONF_NO_CLOUD, True)
 
-    hass_localtuya = HassLocalTuyaData(tuya_api, {})
+        if no_cloud:
+            _LOGGER.info(f"Cloud API account not configured.")
+        else:
+            entry.async_create_background_task(
+                hass, tuya_api.async_connect(), "localtuya-cloudAPI"
+            )
+
+    hass_localtuya = HassLocalTuyaData(tuya_api, {}, relay_refresher)
     hass.data[DOMAIN][entry.entry_id] = hass_localtuya
 
     def _setup_devices(entry_devices: dict):
@@ -484,7 +520,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unloading the Tuya platforms."""
     # Unload the platforms.
-    await hass.config_entries.async_unload_platforms(entry, PLATFORMS.values())
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS.values()):
+        # A platform that refuses to unload still needs its runtime and
+        # connections. Leave HA to report the failure and handle cleanup.
+        return False
     hass.data[DOMAIN].pop(entry.entry_id)
 
     _LOGGER.info("Unload completed")

@@ -16,7 +16,7 @@
             "empty_dps": "Połączenie z urządzeniem powiodło się, ale nie znaleziono żadnych punktów danych. Spróbuj ponownie dokonać konfiguracji. Jeśli problem będzie się powtarzał, utwórz nowy problem (w tym dzienniki debugowania)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Konfiguracja konta Cloud API",
                 "description": "Skonfiguruj dane uwierzytelniające używane do łączenia się z API Tuya Cloud.",
                 "data": {
@@ -94,7 +94,7 @@
             },
             "configure_device": {
                 "title": "Skonfiguruj łączność urządzenia",
-                "description": "Skonfiguruj wszystkie szczegóły urządzenia{for_device}, które są puste (jeśli istnieją), aby umożliwić LocalTuya połączenie się z urządzeniem.",
+                "description": "Skonfiguruj wszystkie szczegóły urządzenia{for_device}, które są puste (jeśli istnieją), aby umożliwić woowtech home połączenie się z urządzeniem.",
                 "data": {
                     "friendly_name": "Nazwa Urządzenia",
                     "host": "Adres IP",
@@ -114,7 +114,7 @@
             },
             "device_setup_method": {
                 "title": "Skonfiguruj encje urządzenia",
-                "description": "LocalTuya spróbuje automatycznie znaleść resztę konfiguracji. Jeśli jednak to nie zadziała na Twoim urządzeniu lub chcesz dostosować ustawienia, wybierz opcję „ręczną”.",
+                "description": "woowtech home spróbuje automatycznie znaleść resztę konfiguracji. Jeśli jednak to nie zadziała na Twoim urządzeniu lub chcesz dostosować ustawienia, wybierz opcję „ręczną”.",
                 "menu_options": {
                     "auto_configure_device":"Automatycznie wykrywaj encje urządzenia",
                     "pick_entity_type": "Skonfiguruj ręcznie enje urządzenia",
@@ -258,5 +258,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "woowtech home"
 }

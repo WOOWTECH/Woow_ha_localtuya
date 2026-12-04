@@ -139,3 +139,19 @@ async def test_add_gateway_defers_the_slow_half_to_a_progress_step(monkeypatch):
     await handler._gateway_task
     assert ran == ["192.168.1.50"]
     assert await handler.async_step_add_gateway() == {"type": "progress_done", "next_step_id": "gateway_result"}
+
+
+async def test_onboarding_asks_the_cloud_for_its_list_only_when_told_to(monkeypatch):
+    """Legacy onboarding refreshes the list; the relay path just fetched it and must not ask again."""
+    handler, cloud = await _handler(monkeypatch, discovered={})
+    monkeypatch.setattr(config_flow, "setup_localtuya_devices", AsyncMock(return_value=({}, {})))
+    runtime = handler.localtuya_data
+
+    quiet = await config_flow.onboard_gateway_children(
+        handler.hass, runtime, "192.168.1.50", GW, None, version="3.3", refresh_cloud=False
+    )
+    cloud.async_get_devices_list.assert_not_awaited()
+    assert quiet["version"] == "3.3" and quiet["total"] == 2
+
+    await config_flow.onboard_gateway_children(handler.hass, runtime, "192.168.1.50", GW, None)
+    cloud.async_get_devices_list.assert_awaited_once_with(force_update=True)
