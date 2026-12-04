@@ -94,7 +94,7 @@
             },
             "configure_device": {
                 "title": "Configurar conectividad del dispositivo",
-                "description": "Configura cualquier dato del dispositivo{for_device} que esté vacío (si lo hubiera) para permitir que LocalTuya se conecte al dispositivo.",
+                "description": "Configura cualquier dato del dispositivo{for_device} que esté vacío (si lo hubiera) para permitir que woowtech home se conecte al dispositivo.",
                 "data": {
                     "friendly_name": "Nombre del dispositivo",
                     "host": "Dirección IP",
@@ -114,7 +114,7 @@
             },
             "device_setup_method": {
                 "title": "Configurar entidades del dispositivo",
-                "description": "LocalTuya intentará descubrir automáticamente el resto de la configuración. Sin embargo, si esto no funciona con tu dispositivo o quieres ajustar la configuración, elige la opción `manual`.",
+                "description": "woowtech home intentará descubrir automáticamente el resto de la configuración. Sin embargo, si esto no funciona con tu dispositivo o quieres ajustar la configuración, elige la opción `manual`.",
                 "menu_options": {
                     "auto_configure_device": "Descubrir automáticamente las entidades del dispositivo",
                     "pick_entity_type": "Configurar manualmente las entidades del dispositivo",
@@ -270,5 +270,5 @@
             }
         }
     },
-    "title": "渥屋家庭 woowtech home"
+    "title": "woowtech home"
 }

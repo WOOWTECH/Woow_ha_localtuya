@@ -1,8 +1,8 @@
-# Woow_ha_localtuya：WoowTech 特製版 LocalTuya
+# woowtech home
 
 在 Home Assistant 裡**不經雲端**直接控制 Tuya 設備的自訂整合，特別強化了**透過 Tuya Zigbee／藍牙網關控制子設備**的情境：一台網關帶幾十台燈、開關、感應器時，連線穩定、斷線能快速恢復，並且可以**只輸入網關 IP，就把整台網關底下的子設備一次上架**。
 
-- 整合名稱：渥屋家庭 woowtech home（domain 維持 `localtuya`，既有安裝不受影響）
+- 整合名稱：woowtech home（domain 維持 `localtuya`，既有安裝不受影響）
 - 本分支版本：`2026.12.0+woow.1`（中繼模式候選版，基於上游 2026.07.0）
 - 授權：GPL-3.0（沿用上游）
 
@@ -40,7 +40,7 @@ Tuya 網關通常只接受 1–3 個區網連線，所以同一台網關底下�
 - 實體連上時狀態沒有變化（例如還沒回報的子設備），HA 裡的「不可用」也會更新。
 
 ### 2. 以 IP 一鍵上架整台網關（新功能）
-LocalTuya 設定選單多了 **Onboard a gateway and all its sub-devices (by IP)**：
+woowtech home 設定選單多了 **Onboard a gateway and all its sub-devices (by IP)**：
 
 1. 從區網廣播認出網關（Device ID、協定版本）
 2. 用 Cloud API 取得網關金鑰和它底下的子設備清單
@@ -79,7 +79,7 @@ LocalTuya 設定選單多了 **Onboard a gateway and all its sub-devices (by IP)
 **手動安裝**
 1. 備份 HA 設定與既有 `custom_components/localtuya`，再把要安裝版本的 `custom_components/localtuya` 整個資料夾複製到 HA 的 `/config/custom_components/`
 2. 重新啟動 HA
-3. 確認整合名稱為「渥屋家庭 woowtech home」，新設定首先顯示網關裝置 ID、擁有者帳號、名稱標籤與區網 IP
+3. 確認整合名稱為「woowtech home」，新設定首先顯示網關裝置 ID、擁有者帳號、名稱標籤與區網 IP
 
 **HACS**
 HACS → 右上角選單 → 自訂存放庫 → 貼上本倉庫網址，類別選 Integration。HACS 只能使用公開倉庫。
@@ -131,7 +131,7 @@ HACS → 右上角選單 → 自訂存放庫 → 貼上本倉庫網址，類別�
 - Tuya 開發者平台有一個 Smart Home 專案，並在 **裝置 → Link My App** 綁定配對網關用的 App（例如渥屋家庭）
 - 專案的 IoT Core 訂閱在有效期內（只有上架和網關換金鑰時會用到）
 
-**每台 HA 一次：** 設定 → 裝置與服務 → 新增整合 → LocalTuya，填入：
+**每台 HA 一次：** 設定 → 裝置與服務 → 新增整合 → woowtech home，填入：
 - 資料中心
 - Client ID／Client Secret（專案的 Access ID／Access Secret）
 - User ID（網關擁有者 App 帳號的 UID）
@@ -141,7 +141,7 @@ Access Secret 能讀到這個 App 底下所有設備的金鑰，只能由管理�
 **每個案場：**
 1. 用 App 配對網關和子設備，**每台子設備都觸發一次**，例如開關一次、按一下、在感應器前走過
 2. 網關和 HA 在同一個網段，**建議兩者都走有線**
-3. LocalTuya → 設定 → **Onboard a gateway and all its sub-devices (by IP)** → 輸入網關 IP；3.5 網關沒有廣播時，再補上虛擬 ID
+3. woowtech home → 設定 → **Onboard a gateway and all its sub-devices (by IP)** → 輸入網關 IP；3.5 網關沒有廣播時，再補上虛擬 ID
 4. 等進度跑完，確認清單後送出
 
 HA 如果只靠 Wi-Fi 連線，延遲高時子設備會時好時壞。實測案場就是改走有線後才完全穩定。

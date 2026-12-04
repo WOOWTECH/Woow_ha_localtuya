@@ -1,5 +1,5 @@
 {
-    "title": "渥屋家庭 woowtech home",
+    "title": "woowtech home",
     "config": {
         "abort": {
             "already_configured": "Tài khoản này đã được cấu hình.",
@@ -95,7 +95,7 @@
             },
             "configure_device": {
                 "title": "Cấu hình kết nối thiết bị",
-                "description": "Cấu hình các thông tin thiết bị{for_device} còn thiếu (nếu có) để LocalTuya có thể kết nối.",
+                "description": "Cấu hình các thông tin thiết bị{for_device} còn thiếu (nếu có) để woowtech home có thể kết nối.",
                 "data": {
                     "friendly_name": "Tên thiết bị",
                     "host": "Địa chỉ IP",
@@ -115,7 +115,7 @@
             },
             "device_setup_method": {
                 "title": "Cấu hình thực thể thiết bị",
-                "description": "LocalTuya sẽ cố gắng tự động phát hiện cấu hình còn lại. Nếu không hoạt động hoặc muốn tùy chỉnh, chọn `thủ công`.",
+                "description": "woowtech home sẽ cố gắng tự động phát hiện cấu hình còn lại. Nếu không hoạt động hoặc muốn tùy chỉnh, chọn `thủ công`.",
                 "menu_options": {
                     "auto_configure_device":"Tự động phát hiện thực thể",
                     "pick_entity_type": "Cấu hình thực thể thủ công",

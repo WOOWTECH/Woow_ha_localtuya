@@ -266,7 +266,7 @@ async def test_two_gateways_then_finish_creates_one_relay_entry(broker, lan):
     assert second["type"] == "menu" and second["description_placeholders"]["added"] == "1"
 
     entry = await flow.async_step_finish()
-    assert entry["type"] == "create_entry" and entry["title"] == PRODUCT_NAME == "渥屋家庭 woowtech home"
+    assert entry["type"] == "create_entry" and entry["title"] == PRODUCT_NAME == "woowtech home"
     data = entry["data"]
     assert data["cloud_mode"] == "relay" and data["relay_url"] == DEFAULT_RELAY_URL
     assert data["no_cloud"] is False
@@ -918,7 +918,7 @@ def test_traditional_chinese_strings_use_the_agreed_wording():
         errors = zh[section]["error"]
         assert errors["verification_failed"] == "ID、帳號或標籤不符"
         assert errors["locked"] == "嘗試次數過多，請 15 分鐘後再試"
-    assert zh["title"] == "渥屋家庭 woowtech home"
+    assert zh["title"] == "woowtech home"
     assert "Tuya" not in json.dumps(zh, ensure_ascii=False)
     # Not a single non-Chinese-first fallback for the steps a new user sees.
     for step in ("user", "gateway", "gateway_added"):

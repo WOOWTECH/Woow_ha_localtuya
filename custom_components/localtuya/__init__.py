@@ -48,6 +48,7 @@ from .const import (
     DATA_DISCOVERY,
     DOMAIN,
     PLATFORMS,
+    PRODUCT_NAME,
 )
 
 from .core.helpers import WRITE_ONLY_MARKER
@@ -417,6 +418,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             entry.version,
         )
         return
+
+    if entry.title in ("渥屋家庭 woowtech home", "LocalTuya", "localtuya"):
+        hass.config_entries.async_update_entry(entry, title=PRODUCT_NAME)
 
     relay_refresher = None
     if relay_support.is_relay_entry(entry.data):

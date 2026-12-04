@@ -18,7 +18,7 @@ DATA_DISCOVERY = "discovery"
 
 # User-visible product name. The domain above stays `localtuya` on purpose:
 # renaming it would orphan every existing install.
-PRODUCT_NAME = "渥屋家庭 woowtech home"
+PRODUCT_NAME = "woowtech home"
 
 # Key broker ("relay") mode: the integration asks the broker for a gateway's
 # local key instead of holding a cloud project's Access ID/Secret.

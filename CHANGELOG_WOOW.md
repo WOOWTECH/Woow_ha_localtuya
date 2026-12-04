@@ -1,3 +1,8 @@
+## 2026-12-04 — woowtech home branding
+
+- Use woowtech home throughout the integration UI and installer page, including translated setup text and default entry titles. Keep existing identifiers and user-defined entry names.
+- Bundle the owner-supplied blue symbol as local brand icons and logos, including high-resolution variants. Home Assistant 2026.3 or newer serves these images directly; older versions retain their upstream CDN images.
+
 ## 2026-12-04 — Preserve partial gateway imports
 
 - Preserve the running entry when a platform cannot unload. Add a real Home Assistant lifecycle check for stored-key startup, local control after a rejected refresh, reload, failed unload, shutdown and restart; LAN traffic is simulated and no cloud credentials are needed.

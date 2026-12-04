@@ -94,7 +94,7 @@
       },
       "configure_device": {
         "title": "Cihaz bağlantısını yapılandır",
-        "description": "LocalTuya'nın cihaza bağlanabilmesi için cihazla ilgili tüm eksik bilgileri doldurun {for_device}.",
+        "description": "woowtech home'nın cihaza bağlanabilmesi için cihazla ilgili tüm eksik bilgileri doldurun {for_device}.",
         "data": {
           "friendly_name": "Cihaz Adı",
           "host": "IP Adresi",
@@ -114,7 +114,7 @@
       },
       "device_setup_method": {
         "title": "Cihaz varlıklarını yapılandır",
-        "description": "LocalTuya, yapılandırmanın geri kalanını otomatik olarak keşfetmeye çalışacaktır. Ancak, bu cihazınız için işe yaramazsa veya ayarları ince ayar yapmak istiyorsanız, `manuel` seçeneğini belirleyin.",
+        "description": "woowtech home, yapılandırmanın geri kalanını otomatik olarak keşfetmeye çalışacaktır. Ancak, bu cihazınız için işe yaramazsa veya ayarları ince ayar yapmak istiyorsanız, `manuel` seçeneğini belirleyin.",
         "menu_options": {
           "auto_configure_device": "Cihaz varlıklarını otomatik olarak keşfet",
           "pick_entity_type": "Cihaz varlıklarını manuel yapılandır",
@@ -263,5 +263,5 @@
       }
     }
   },
-  "title": "渥屋家庭 woowtech home"
+  "title": "woowtech home"
 }

@@ -3,7 +3,7 @@
         "abort": {
             "already_configured": "This account has already been configured.",
             "device_updated": "Device configuration has been updated.",
-            "relay_already_configured": "渥屋家庭 woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
+            "relay_already_configured": "woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
         },
         "error": {
             "authentication_failed": "Failed to authenticate.\n{msg}",
@@ -30,7 +30,7 @@
         },
         "step": {
             "user": {
-                "title": "渥屋家庭 woowtech home",
+                "title": "woowtech home",
                 "description": "Advanced options. Leave the service address as it is unless you were given another one.",
                 "data": {
                     "relay_url": "Key service address",
@@ -51,10 +51,10 @@
             },
             "gateway": {
                 "title": "Add a gateway",
-                "description": "Enter the four details of one 渥屋家庭 woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service.",
+                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service.",
                 "data": {
                     "gateway_id": "Gateway device ID",
-                    "account": "Owner account of the 渥屋家庭 woowtech home app (email or phone)",
+                    "account": "Owner account of the woowtech home app (email or phone)",
                     "tag": "Name tag",
                     "host": "Gateway IP address on your network"
                 },
@@ -162,7 +162,7 @@
             },
             "configure_device": {
                 "title": "Configure device connectivity",
-                "description": "Configure any device details{for_device} that are empty (if any) to allow LocalTuya to connect to the device.",
+                "description": "Configure any device details{for_device} that are empty (if any) to allow woowtech home to connect to the device.",
                 "data": {
                     "friendly_name": "Device Name",
                     "host": "IP Address",
@@ -182,7 +182,7 @@
             },
             "device_setup_method": {
                 "title": "Configure device entities",
-                "description": "LocalTuya will try to discover the rest of the configuration automatically. However, if this does not work for your device or you would like to tweak settings, choose the `manual` option.",
+                "description": "woowtech home will try to discover the rest of the configuration automatically. However, if this does not work for your device or you would like to tweak settings, choose the `manual` option.",
                 "menu_options": {
                     "auto_configure_device": "Discover device entities automatically",
                     "pick_entity_type": "Configure device entities manually",
@@ -338,7 +338,7 @@
             },
             "add_gateway": {
                 "title": "Onboard gateway sub-devices",
-                "description": "Enter the LAN IP of a Tuya Zigbee/BLE gateway that is already paired in your (OEM) Tuya app. LocalTuya identifies it from its UDP broadcast, fetches its local key and sub-device list from the Cloud API and auto-configures every sub-device. The gateway itself is never added.",
+                "description": "Enter the LAN IP of a Tuya Zigbee/BLE gateway that is already paired in your (OEM) Tuya app. woowtech home identifies it from its UDP broadcast, fetches its local key and sub-device list from the Cloud API and auto-configures every sub-device. The gateway itself is never added.",
                 "data": {
                     "host": "Gateway IP Address",
                     "gwId": "(Optional) Gateway Device ID, if the gateway is not broadcasting"
@@ -346,10 +346,10 @@
             },
             "add_relay_gateway": {
                 "title": "Add or update a gateway",
-                "description": "Enter the four details of one 渥屋家庭 woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service. Entering a gateway that is already added updates its details: use this after the gateway was paired again or its tag changed.",
+                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service. Entering a gateway that is already added updates its details: use this after the gateway was paired again or its tag changed.",
                 "data": {
                     "gateway_id": "Gateway device ID",
-                    "account": "Owner account of the 渥屋家庭 woowtech home app (email or phone)",
+                    "account": "Owner account of the woowtech home app (email or phone)",
                     "tag": "Name tag",
                     "host": "Gateway IP address on your network"
                 }
@@ -363,5 +363,5 @@
             "onboard_gateway": "Contacting the gateway and reading every sub-device. A hub with many children answers slowly, so this can take several minutes."
         }
     },
-    "title": "渥屋家庭 woowtech home"
+    "title": "woowtech home"
 }

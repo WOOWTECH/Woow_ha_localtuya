@@ -1,7 +1,7 @@
-# 中繼模式（渥屋家庭 woowtech home）
+# 中繼模式（woowtech home）
 
 !!! info "適用範圍"
-    本頁是渥屋家庭 woowtech home 版本（WOOWTECH/Woow_ha_localtuya）才有的設定方式，內容為繁體中文；上游 LocalTuya 沒有這個模式。整合的 domain 仍然是 `localtuya`，底層沿用 LocalTuya 開源整合；原作者資訊保留在授權與專案說明。
+    本頁是woowtech home 版本（WOOWTECH/Woow_ha_localtuya）才有的設定方式，內容為繁體中文；上游 LocalTuya 沒有這個模式。整合的 domain 仍然是 `localtuya`，底層沿用 LocalTuya 開源整合；原作者資訊保留在授權與專案說明。
 
 ## 取代什麼
 
