@@ -2,8 +2,8 @@
 
 在 Home Assistant 裡**不經雲端**直接控制 Tuya 設備的自訂整合，特別強化了**透過 Tuya Zigbee／藍牙網關控制子設備**的情境：一台網關帶幾十台燈、開關、感應器時，連線穩定、斷線能快速恢復，並且可以**只輸入網關 IP，就把整台網關底下的子設備一次上架**。
 
-- 整合名稱：渥屋家庭 woowtech home (LocalTuya)（domain 維持 `localtuya`，既有安裝不受影響）
-- 版本：`2026.7.0+woow.1`（基於上游 2026.07.0）
+- 整合名稱：渥屋家庭 woowtech home（domain 維持 `localtuya`，既有安裝不受影響）
+- 本分支版本：`2026.12.0+woow.1`（中繼模式候選版，基於上游 2026.07.0）
 - 授權：GPL-3.0（沿用上游）
 
 ---
@@ -20,7 +20,7 @@
 
 **為什麼以 xZetsubou 為基礎：** 原版既不支援 3.5，也不支援網關子設備；xZetsubou 分支兩者都有，而且仍在維護。它原本的子設備支援有一個前提：一台網關底下只有少數設備。在實測案場實際接上一台 55 個子設備的 Zemismart M1 網關後，所有實體每 1–2 分鐘就一起變成「不可用」。本倉庫的修改就是從這裡開始。
 
-與上游的差異：`custom_components/` 14 個檔案（+1,116／−104 行），另外新增 11 個測試檔、擴充 1 個。完整清單見 [CHANGELOG_WOOW.md](CHANGELOG_WOOW.md)，逐項說明見 git 歷史中 `5eb1939` 之後的提交。
+與上游的差異見 [CHANGELOG_WOOW.md](CHANGELOG_WOOW.md)，逐項說明見 git 歷史中 `5eb1939` 之後的提交。
 
 ---
 
@@ -77,13 +77,18 @@ LocalTuya 設定選單多了 **Onboard a gateway and all its sub-devices (by IP)
 > ⚠️ 本套件和原版、上游的 LocalTuya 使用同一個 domain（`localtuya`），**同一台 HA 只能裝一個**。從上游切換過來時，既有設定會直接沿用。
 
 **手動安裝**
-1. 把本倉庫的 `custom_components/localtuya` 整個資料夾複製到 HA 的 `/config/custom_components/`
+1. 備份 HA 設定與既有 `custom_components/localtuya`，再把要安裝版本的 `custom_components/localtuya` 整個資料夾複製到 HA 的 `/config/custom_components/`
 2. 重新啟動 HA
+3. 確認整合名稱為「渥屋家庭 woowtech home」，新設定首先顯示網關裝置 ID、擁有者帳號、名稱標籤與區網 IP
 
 **HACS**
 HACS → 右上角選單 → 自訂存放庫 → 貼上本倉庫網址，類別選 Integration。HACS 只能使用公開倉庫。
 
 **不要**再從 HACS 預設清單安裝「Local Tuya」。那是原版，會蓋掉本套件。
+
+**候選版的取得方式：** 中繼模式目前位於 [PR #1](https://github.com/WOOWTECH/Woow_ha_localtuya/pull/1) 的 `feat/woowtech-home-key-relay` 分支，尚未合併或發行。在此之前請使用該分支的指定提交手動安裝；直接下載預設分支不會取得這次功能。正式交付時會固定發行版本，方便安裝、更新與回復。
+
+**驗收範圍：** 中繼站已部署，展示 HA Core 2026.7.2 已完成網關配對、2 台 IR controller 匯入及重新載入後可用的測試；這不等同於已驗證紅外線實際發送。另有 6 台子設備尚未完成匯入與實機驗收（5 台缺少對應實體定義、1 台未回傳可用資料點）。完整交付前還須確認目標設備的狀態／控制、重啟恢復，以及 Tuya IoT Core 額度與有效期。新現場請先以實際型號驗收，不以子設備清單可讀取作為全設備支援的證據。
 
 ---
 
@@ -163,7 +168,7 @@ tuya-gw-onboard export plan.json                           # 列出 LocalTuya �
 - **3.3、3.4 網關還沒有用實機驗證。** 目前的依據是單元測試與社群的實測紀錄。
 - **網關如果不回應子設備在線清單查詢，就無法偵測子設備離線。** 例如 LIDL 3.3 網關會繼續回報設備最後一次的狀態。這是 Zigbee 本身的特性：設備只在狀態改變時傳送，網關也不知道設備斷電了。
 - 3.5 網關的廣播（UDP 7000）目前沒有監聽。3.5 網關沒被自動發現時，需要手動填網關的 Device ID。
-- 翻譯目前有英文與簡體中文，還沒有繁體中文。
+- 中繼設定流程已有繁體中文；部分沿用上游的頁面與設備錯誤說明仍可能顯示英文。
 
 ---
 

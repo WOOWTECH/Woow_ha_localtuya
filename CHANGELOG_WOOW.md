@@ -1,5 +1,6 @@
 ## 2026-12-04 — Preserve partial gateway imports
 
+- Run HACS and Hassfest validation in the active CI workflow; retire the duplicate inactive workflow without adding a recurring schedule. Correct the candidate version, display name and physical-validation scope in the installation instructions.
 - Report nonempty, safe reasons when a child times out, rejects its key, or returns no data points. Record the product category and cloud availability separately; cloud-offline status alone does not diagnose a LAN failure.
 - Keep healthy siblings when another child's product metadata cannot be mapped. Unsupported entity definitions remain explicit failures rather than being counted as imported.
 - Failure logs contain a short device hash and reason code; they omit device names and raw exception payloads that could contain verification inputs.
@@ -27,7 +28,7 @@
 - 已經填過雲端專案金鑰的既有安裝繼續走原本的路徑，不受影響。
 
 ### 名稱
-- 顯示名稱改為「渥屋家庭 woowtech home (LocalTuya)」（`manifest.json` 的 `name`）。domain 維持 `localtuya`（改 domain 會讓既有安裝失聯），版本號不變。
+- 顯示名稱改為「渥屋家庭 woowtech home」（`manifest.json` 的 `name`）。domain 維持 `localtuya`（改 domain 會讓既有安裝失聯），中繼模式候選版版本為 `2026.12.0+woow.1`。
 
 ### 文件與安裝人員頁
 - 新增 `installer-page/index.html`：單一檔案、離線可用、不需登入，在瀏覽器內以 `crypto.getRandomValues` 產生標籤，並說明 App 改名、HA 要填的 4 樣資料、多台網關、標籤外流的處理與隱私說明。
