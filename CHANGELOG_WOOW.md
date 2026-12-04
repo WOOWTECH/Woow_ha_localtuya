@@ -1,3 +1,9 @@
+## 2026-12-04 — Preserve partial gateway imports
+
+- Report nonempty, safe reasons when a child times out, rejects its key, or returns no data points. Record the product category and cloud availability separately; cloud-offline status alone does not diagnose a LAN failure.
+- Keep healthy siblings when another child's product metadata cannot be mapped. Unsupported entity definitions remain explicit failures rather than being counted as imported.
+- Failure logs contain a short device hash and reason code; they omit device names and raw exception payloads that could contain verification inputs.
+
 ## 2026-12-03 — Relay validation fixes
 
 - Use a collapsed advanced section in the first gateway form; newer HA versions always enable the deprecated advanced-options property. The legacy cloud path remains available without dummy gateway inputs.

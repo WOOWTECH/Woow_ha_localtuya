@@ -5,6 +5,7 @@ import errno
 import logging
 import time
 import copy
+import hashlib
 from importlib import import_module
 from functools import partial
 from collections.abc import Coroutine
@@ -1344,6 +1345,30 @@ class EmptyDpsList(exceptions.HomeAssistantError):
     """Error to indicate no datapoints found."""
 
 
+ONBOARDING_FAILURES = {
+    "empty_dps": "No data points received; wake the device and try again.",
+    "timeout": "The device did not respond in time; check its connection and try again.",
+    "cannot_connect": "Cannot connect to the device through this gateway.",
+    "invalid_auth": "The device did not accept the local key.",
+    "read_failed": "The device data could not be read.",
+    "invalid_metadata": "The device specifications could not be mapped to entities.",
+    "no_entity_mapping": "No supported entity definition matches this device's data points.",
+}
+
+
+def onboarding_failure_code(error: Exception) -> str:
+    """Classify a failed child without exposing an exception's payload."""
+    if isinstance(error, EmptyDpsList):
+        return "empty_dps"
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, InvalidAuth):
+        return "invalid_auth"
+    if isinstance(error, (CannotConnect, OSError)):
+        return "cannot_connect"
+    return "read_failed"
+
+
 async def setup_localtuya_devices(
     hass: HomeAssistant,
     localtuya_data: HassLocalTuyaData,
@@ -1357,12 +1382,21 @@ async def setup_localtuya_devices(
     devices = {}
     fails = {}
 
-    def update_fails(dev_id: str, reason: str, msg: str = None):
-        name = devices_cloud_data[dev_id].get(CONF_NAME, dev_id)
-        fails.update({dev_id: {"name": name, "reason": reason}})
+    def update_fails(dev_id: str, reason_code: str):
+        cloud_device = devices_cloud_data[dev_id]
+        fails[dev_id] = {
+            "name": cloud_device.get(CONF_NAME, dev_id),
+            "reason": ONBOARDING_FAILURES[reason_code],
+            "reason_code": reason_code,
+            "category": cloud_device.get("category"),
+            # Cloud availability is only a hint; it does not prove LAN reachability.
+            "cloud_online": cloud_device.get("online"),
+        }
         if log_fails:
-            msg = f"[ name: {name} — id: {dev_id} — reason: {reason or repr(reason)}]"
-            _LOGGER.warning(f"Failed to configure device: {msg}")
+            device_hash = hashlib.sha256(dev_id.encode()).hexdigest()[:8]
+            _LOGGER.warning(
+                "Could not configure device %s: %s", device_hash, reason_code
+            )
 
     # To avoid duplicated entities we will get all devices in every hub.
     entries = hass.config_entries.async_entries(DOMAIN)
@@ -1424,7 +1458,7 @@ async def setup_localtuya_devices(
     for dev_cfg, result in zip(devices_cfg, results):
         dev_id = dev_cfg.get(CONF_DEVICE_ID)
         if not isinstance(result, dict):
-            update_fails(dev_id, result)
+            update_fails(dev_id, onboarding_failure_code(result))
             continue
         devices.update({dev_id: {**dev_cfg, **result}})
 
@@ -1434,12 +1468,18 @@ async def setup_localtuya_devices(
         dev_data[DEVICE_CLOUD_DATA] = devices_cloud_data[dev_id]
         dev_entites = None  # must not carry over from the previous device
         if category and (dps_strings := dev_data.get(CONF_DPS_STRINGS, False)):
-            dev_entites = gen_localtuya_entities(dev_data, category)
+            try:
+                dev_entites = gen_localtuya_entities(dev_data, category)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                # A malformed product spec must not discard healthy siblings.
+                devices.pop(dev_id)
+                update_fails(dev_id, "invalid_metadata")
+                continue
 
         # Configure entities fails
         if not dev_entites:
             devices.pop(dev_id)
-            update_fails(dev_id, f"no configured entities: {dev_entites} - {category}")
+            update_fails(dev_id, "no_entity_mapping")
             continue
 
         # Add configured entities
