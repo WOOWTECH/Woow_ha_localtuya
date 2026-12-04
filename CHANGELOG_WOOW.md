@@ -1,3 +1,8 @@
+## 2026-12-04 — Correct LAN control timestamps
+
+- Write the request timestamp into `t`, preserving `uid` when present. Protocol 3.4/3.5 control requests previously retained the literal `"int"` placeholder and added a timestamp as `uid` instead.
+- Cover parent and child control payloads on protocols 3.3, 3.4 and 3.5. This corrects the wire format; infrared emission and AC compatibility still require physical verification.
+
 ## 2026-12-04 — Prevent stale branding behind image caches
 
 - Keep native brand authentication and image fallbacks, but send private/no-store cache headers for woowtech home image responses. The external HA URL was caching these token-protected PNGs for four hours, allowing the old orange icon to remain visible after deployment.

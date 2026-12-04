@@ -14,5 +14,5 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/WOOWTECH/Woow_ha_localtuya/issues",
   "requirements": [],
-  "version": "2026.12.0+woow.2"
+  "version": "2026.12.0+woow.3"
 }
