@@ -720,6 +720,7 @@ async def test_setup_falls_back_to_the_default_broker_address(monkeypatch, broke
 
 async def test_discovery_keeps_the_gateway_address_in_step_with_its_children(monkeypatch, broker):
     captured = {}
+    monkeypatch.setattr(localtuya, "async_setup_branding", Mock())
 
     class FakeDiscovery:
         devices = {}

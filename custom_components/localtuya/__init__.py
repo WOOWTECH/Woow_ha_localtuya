@@ -30,6 +30,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import relay_support
+from .branding import async_setup_branding
 from .coordinator import TuyaDevice, HassLocalTuyaData, TuyaCloudApi
 from .config_flow import ENTRIES_VERSION
 from .const import (
@@ -80,6 +81,7 @@ SERVICE_UPDATE_DPS_SCHEMA = vol.Schema(
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the LocalTuya integration component."""
     hass.data.setdefault(DOMAIN, {})
+    async_setup_branding(hass)
 
     current_entries = hass.config_entries.async_entries(DOMAIN)
     device_cache = {}

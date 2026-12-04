@@ -1,3 +1,8 @@
+## 2026-12-04 — Prevent stale branding behind image caches
+
+- Keep native brand authentication and image fallbacks, but send private/no-store cache headers for woowtech home image responses. The external HA URL was caching these token-protected PNGs for four hours, allowing the old orange icon to remain visible after deployment.
+- Scope the route to this integration; other integrations retain their normal image handling. HA versions without the native brands component remain compatible.
+
 ## 2026-12-04 — woowtech home branding
 
 - Use woowtech home throughout the integration UI and installer page, including translated setup text and default entry titles. Keep existing identifiers and user-defined entry names.
