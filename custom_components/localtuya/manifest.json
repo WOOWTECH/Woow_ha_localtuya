@@ -1,6 +1,9 @@
 {
   "domain": "localtuya",
   "name": "woowtech home",
+  "after_dependencies": [
+    "brands"
+  ],
   "codeowners": [
     "@WOOWTECH"
   ],
