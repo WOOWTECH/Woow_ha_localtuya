@@ -213,3 +213,34 @@ async def test_auto_configure():
     category = COVER_DEVICE_DATA["device_cloud_info"]["category"]
     entities = gen_localtuya_entities(COVER_DEVICE_DATA["device_config"], category)
     assert len(entities) > 4
+
+
+def test_sleeping_temperature_sensor_uses_product_temperature_dp():
+    """A sleeping MIR-TE100-TY must include its product-specific temperature."""
+    data = {
+        "friendly_name": "Temperature sensor",
+        "dps_strings": [
+            "101 ( code: humidity_value , value: , cloud pull )",
+            "102 ( code: battery , value: , cloud pull )",
+            "103 ( code: prm_temperature , value: , cloud pull )",
+        ],
+        "device_cloud_data": {
+            "dps_data": {
+                "103": {
+                    "code": "prm_temperature",
+                    "type": "value",
+                    "values": '{"type":"value","max":10000,"min":-2000,'
+                    '"scale":2,"step":1,"unit":"℃"}',
+                }
+            }
+        },
+    }
+
+    entities = {e["id"]: e for e in gen_localtuya_entities(data, "wsdcg")}
+
+    assert set(entities) == {"101", "102", "103"}
+    temperature = entities["103"]
+    assert temperature["platform"] == "sensor"
+    assert temperature["device_class"] == "temperature"
+    assert temperature["unit_of_measurement"] == "°C"
+    assert temperature["scaling"] == 0.01
