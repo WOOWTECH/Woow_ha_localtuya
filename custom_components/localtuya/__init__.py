@@ -514,7 +514,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unloading the Tuya platforms."""
     # Unload the platforms.
-    await hass.config_entries.async_unload_platforms(entry, PLATFORMS.values())
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS.values()):
+        # A platform that refuses to unload still needs its runtime and
+        # connections. Leave HA to report the failure and handle cleanup.
+        return False
     hass.data[DOMAIN].pop(entry.entry_id)
 
     _LOGGER.info("Unload completed")

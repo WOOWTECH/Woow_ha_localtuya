@@ -1,5 +1,6 @@
 ## 2026-12-04 — Preserve partial gateway imports
 
+- Preserve the running entry when a platform cannot unload. Add a real Home Assistant lifecycle check for stored-key startup, local control after a rejected refresh, reload, failed unload, shutdown and restart; LAN traffic is simulated and no cloud credentials are needed.
 - Run HACS and Hassfest validation in the active CI workflow; retire the duplicate inactive workflow without adding a recurring schedule. Correct the candidate version, display name and physical-validation scope in the installation instructions.
 - Report nonempty, safe reasons when a child times out, rejects its key, or returns no data points. Record the product category and cloud availability separately; cloud-offline status alone does not diagnose a LAN failure.
 - Keep healthy siblings when another child's product metadata cannot be mapped. Unsupported entity definitions remain explicit failures rather than being counted as imported.

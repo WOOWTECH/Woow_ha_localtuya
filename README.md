@@ -177,9 +177,12 @@ tuya-gw-onboard export plan.json                           # 列出 LocalTuya �
 ```
 pip install -r requirements_test.txt
 pytest -q                 # 整合的測試（tests/）
+python tools/check-relay-lifecycle.py  # 真實 HA 載入／重啟；模擬 LAN 與拒絕更新的中繼站
 black --check . && codespell
 cd tools/tuya-gw-onboard && PYTHONPATH=. python -m pytest -q tests
 ```
+
+生命週期檢查只建立暫存 HA 設定，結束後自動清除；不需要 Tuya 登入，也不連到實體設備。它會驗證已儲存的金鑰在啟動與重新載入時不依賴中繼站、更新被拒後仍可本機控制，以及平台卸載失敗時保留執行狀態。它不能取代現場設備驗收。
 
 ---
 

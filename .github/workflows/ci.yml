@@ -116,3 +116,6 @@ jobs:
       - name: "Pytest"
         run: |
           ${{needs.base.outputs.PY_PATH}}/bin/pytest --cov --disable-warnings -s
+
+      - name: "Offline relay lifecycle in real HA"
+        run: ${{needs.base.outputs.PY_PATH}}/bin/python tools/check-relay-lifecycle.py
