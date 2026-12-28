@@ -4,6 +4,8 @@ Real Home Assistant flows and translations (real_ha); the LAN and the broker's
 HTTP request are stand-ins.
 """
 
+import logging
+
 import pytest
 from homeassistant.helpers.translation import async_get_translations
 
@@ -272,3 +274,36 @@ async def test_add_all_that_adds_nothing_says_why(tmp_path, monkeypatch, languag
         assert done["type"] == "create_entry", done
         await settle(hass)
         assert entry.data["devices"] == before
+
+
+async def test_a_changed_key_is_offered_without_reaching_the_log(
+    tmp_path, monkeypatch, caplog
+):
+    new_key = "RotatedKey123456"
+    caplog.set_level(logging.DEBUG)
+
+    def rotated(path, gateway):
+        answer = withheld()(path, gateway)
+        answer["gateway"]["local_key"] = new_key
+        return answer
+
+    async with running(tmp_path, monkeypatch, one_gateway(), answer=rotated) as (
+        hass,
+        entry,
+        _lan,
+    ):
+        menu = await hass.config_entries.options.async_init(entry.entry_id)
+        await settle(hass)  # opening the options fetched the list
+        form = await submit(hass, menu, {"next_step_id": "edit_device"})
+        caplog.clear()
+        form = await submit(hass, form, {"selected_device": C1})
+        assert form["step_id"] == "configure_device", form
+        suggested = {
+            str(field): (field.description or {}).get("suggested_value")
+            for field in form["data_schema"].schema
+        }
+
+    assert suggested["local_key"] == new_key
+    assert "New local_key detected" in caplog.text
+    assert new_key not in caplog.text
+    assert KEY1 not in caplog.text
