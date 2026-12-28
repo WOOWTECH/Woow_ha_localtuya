@@ -1,0 +1,393 @@
+{
+    "title": "woowtech home",
+    "config": {
+        "abort": {
+            "already_configured": "此帳號已經設定過了。",
+            "relay_already_configured": "woowtech home 已經設定過了。要新增網關，請開啟此整合，選「設定」，再選「新增或更新網關」。",
+            "device_updated": "設備設定已更新。"
+        },
+        "error": {
+            "verification_failed": "ID、帳號或標籤不符",
+            "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
+            "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
+            "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
+            "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
+            "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
+            "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
+            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請重新啟動網關再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "children_in_other_entry": "這個網關的 {skipped} 個子設備都已經在另一個 woowtech home 整合項目裡設定過，所以沒有可以新增的設備。要改用金鑰服務，請先刪除那個整合項目（或在設備頁面逐一刪除這些子設備），再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
+            "no_devices_added": "這個網關沒有可以加入的子設備，各子設備的原因列在上方。請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
+            "no_devices_added_specs": "網關資料核對通過，但雲端沒有提供子設備的資料點（DP），所以一個子設備都沒有加入。可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。各子設備列在上方。",
+            "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
+            "unknown": "發生未知的錯誤。\n{ex}",
+            "cannot_connect": "無法連線到設備。請確認 IP 位址正確後再試。",
+            "authentication_failed": "驗證失敗。\n{msg}",
+            "device_list_failed": "取得設備清單失敗。\n{msg}",
+            "invalid_auth": "設備驗證失敗。請確認設備 ID 與本地金鑰（Local Key）是否正確。",
+            "entity_already_configured": "這個實體已經設定過了。",
+            "address_in_use": "TCP 連接埠 6668（用於探索設備）已被占用。請確認沒有其他整合正在使用它。",
+            "discovery_failed": "探索設備時發生錯誤，詳情請查看日誌。如果問題持續發生，請回報問題（附上偵錯日誌）。",
+            "empty_dps": "已成功連線到設備，但找不到任何資料點（DP）。請重新設定一次。如果問題持續發生，請回報問題（附上偵錯日誌）。"
+        },
+        "step": {
+            "user": {
+                "title": "woowtech home",
+                "description": "進階選項。除非有人給您另一個網址，否則請維持服務網址不變。",
+                "data": {
+                    "relay_url": "金鑰服務網址",
+                    "legacy_cloud": "改用自己的雲端專案帳號（舊式）"
+                }
+            },
+            "gateway": {
+                "title": "新增網關",
+                "description": "請輸入一個 woowtech home 網關的四項資料。名稱標籤是安裝人員附加在 App 內網關名稱後面的一串代碼，例如「客廳網關 #7Kq9mP2xLd4Z」中的 7Kq9mP2xLd4Z。IP 位址只在這台 Home Assistant 內用來找到網關，不會傳送到金鑰服務。{details}",
+                "data": {
+                    "gateway_id": "網關裝置 ID",
+                    "account": "woowtech home App 的擁有者帳號（Email 或手機）",
+                    "tag": "名稱標籤",
+                    "host": "網關在您網路上的 IP 位址"
+                },
+                "sections": {
+                    "advanced": {
+                        "name": "進階設定",
+                        "data": {
+                            "relay_url": "金鑰服務網址",
+                            "legacy_cloud": "改用自己的雲端專案帳號（舊式）"
+                        }
+                    }
+                }
+            },
+            "gateway_added": {
+                "title": "網關已加入",
+                "description": "{gateway}：新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n要再加入另一個網關嗎？",
+                "menu_options": {
+                    "gateway": "再加入另一個網關",
+                    "finish": "完成"
+                }
+            },
+            "legacy_cloud": {
+                "title": "雲端 API 帳號設定（舊式）",
+                "description": "設定連線雲端 API 所用的帳號資料。一般情況請回上一步，使用 woowtech home 的金鑰服務。",
+                "data": {
+                    "region": "資料中心區域",
+                    "client_id": "Client ID",
+                    "client_secret": "Client Secret",
+                    "user_id": "User ID",
+                    "username": "名稱",
+                    "no_cloud": "停用雲端 API？"
+                }
+            }
+        },
+        "progress": {
+            "onboard_gateway": "正在向金鑰服務與您的網路確認網關，並逐一讀取子設備。子設備很多的網關回應較慢，可能需要數分鐘。"
+        }
+    },
+    "options": {
+        "abort": {
+            "already_configured": "此帳號已經設定過了。",
+            "device_success": "設備 {dev_name} 已成功處理（{action}）。",
+            "no_entities": "無法移除設備的所有實體。\n如果要刪除設備：請前往 `裝置與服務` 選單，在 `裝置` 分頁找到您的設備，點選 `裝置資訊` 區塊中的三個點，再按 `刪除`。"
+        },
+        "error": {
+            "verification_failed": "ID、帳號或標籤不符",
+            "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
+            "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
+            "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
+            "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
+            "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
+            "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
+            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請重新啟動網關再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "children_in_other_entry": "這個網關的 {skipped} 個子設備都已經在另一個 woowtech home 整合項目裡設定過，所以沒有可以新增的設備。要改用金鑰服務，請先刪除那個整合項目（或在設備頁面逐一刪除這些子設備），再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
+            "children_under_other_gateway": "這個網關的 {skipped} 個子設備都已經設定在本整合項目的另一個網關底下（例如更換了網關）。請在設備頁面刪除這些子設備，再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
+            "no_devices_added": "這個網關沒有可以加入的子設備，各子設備的原因列在上方。請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
+            "no_devices_added_specs": "網關資料核對通過，但雲端沒有提供子設備的資料點（DP），所以一個子設備都沒有加入。可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。各子設備列在上方。",
+            "specs_unavailable": "雲端沒有提供這個設備的資料點（DP）：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請關閉這個視窗，5 分鐘後重新開啟整合設定再試一次。",
+            "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
+            "unknown": "發生未知的錯誤。\n{ex}",
+            "cannot_connect": "無法連線到設備。請確認 IP 位址正確後再試。",
+            "gateway_not_discovered": "這個 IP 沒有任何設備在廣播。請確認 IP，以及 Home Assistant 與網關在同一個網路。",
+            "cloud_required": "這項功能需要先設定雲端 API 帳號。",
+            "authentication_failed": "驗證失敗。\n{msg}",
+            "device_list_failed": "取得設備清單失敗。\n{msg}",
+            "invalid_auth": "設備驗證失敗。請確認設備 ID 與本地金鑰（Local Key）是否正確。",
+            "entity_already_configured": "這個實體已經設定過了。",
+            "address_in_use": "TCP 連接埠 6668（用於探索設備）已被占用。請確認沒有其他整合正在使用它。",
+            "discovery_failed": "探索設備時發生錯誤，詳情請查看日誌。如果問題持續發生，請回報問題（附上偵錯日誌）。",
+            "empty_dps": "已成功連線到設備，但找不到任何資料點（DP）。請重新設定一次。如果問題持續發生，請回報問題（附上偵錯日誌）。",
+            "gateway_not_in_cloud": "網關 {gw_id} 不在雲端專案的設備清單中。請確認資料中心區域，以及 OEM App 已連結到該專案（Link My App）。"
+        },
+        "progress": {
+            "onboard_gateway": "正在向金鑰服務與您的網路確認網關，並逐一讀取子設備。子設備很多的網關回應較慢，可能需要數分鐘。"
+        },
+        "step": {
+            "init": {
+                "title": "設定",
+                "description": "請選擇要進行的項目。",
+                "menu_options": {
+                    "add_device": "新增設備",
+                    "edit_device": "重新設定已加入的設備",
+                    "configure_cloud": "管理雲端 API 帳號",
+                    "add_gateway": "以 IP 加入網關及其全部子設備（舊式）",
+                    "add_relay_gateway": "新增或更新網關"
+                }
+            },
+            "add_relay_gateway": {
+                "title": "新增或更新網關",
+                "description": "請輸入一個 woowtech home 網關的四項資料。名稱標籤是安裝人員附加在 App 內網關名稱後面的一串代碼，例如「客廳網關 #7Kq9mP2xLd4Z」中的 7Kq9mP2xLd4Z。IP 位址只在這台 Home Assistant 內用來找到網關，不會傳送到金鑰服務。輸入已經加入過的網關會更新它的資料：網關重新配對或標籤改變後，請用這裡更新。{details}",
+                "data": {
+                    "gateway_id": "網關裝置 ID",
+                    "account": "woowtech home App 的擁有者帳號（Email 或手機）",
+                    "tag": "名稱標籤",
+                    "host": "網關在您網路上的 IP 位址"
+                }
+            },
+            "relay_gateway_confirm": {
+                "title": "儲存網關",
+                "description": "{gateway}：將新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n按下方按鈕儲存。"
+            },
+            "yaml_import": {
+                "title": "不支援",
+                "description": "使用 `YAML` 設定的設備無法在介面中設定。請從 `YAML` 刪除該設備後在介面中重新建立，或直接修改 `YAML` 設定。"
+            },
+            "add_device": {
+                "title": "選擇要設定的設備",
+                "description": "已在手機 App 中設定好的相容設備，會在您的區域網路上自動找到。如果沒看到要找的設備，請在下拉選單中選擇 `Add Device Manually`（手動新增設備）。",
+                "data": {
+                    "selected_device": "找到的設備",
+                    "mass_configure": "自動設定所有可辨識的設備"
+                }
+            },
+            "edit_device": {
+                "title": "重新設定已加入的設備",
+                "description": "請選擇要重新設定的設備。",
+                "data": {
+                    "selected_device": "已設定的設備"
+                }
+            },
+            "configure_cloud": {
+                "title": "管理雲端 API 帳號",
+                "description": "設定連線雲端 API 所用的帳號資料。",
+                "data": {
+                    "region": "資料中心區域",
+                    "client_id": "Client ID",
+                    "client_secret": "Client Secret",
+                    "user_id": "User ID",
+                    "username": "名稱",
+                    "no_cloud": "停用雲端 API？"
+                }
+            },
+            "confirm": {
+                "title": "確認",
+                "description": "{message}"
+            },
+            "confirm_none_added": {
+                "title": "沒有新增任何設備",
+                "description": "沒有可以新增的設備。\n失敗：{failed} 個{failed_list}"
+            },
+            "configure_device": {
+                "title": "設定設備連線",
+                "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}",
+                "data": {
+                    "friendly_name": "設備名稱",
+                    "host": "IP 位址",
+                    "device_id": "設備 ID",
+                    "local_key": "本地金鑰（Local Key）",
+                    "node_id": "（選填）子設備 Node ID",
+                    "protocol_version": "通訊協定版本",
+                    "enable_debug": "啟用偵錯（`configuration.yaml` 中也必須手動啟用）",
+                    "scan_interval": "（選填）掃描間隔（秒），沒有自動掃描時使用",
+                    "entities": "已設定的實體（取消勾選即刪除）",
+                    "add_entities": "新增實體",
+                    "manual_dps_strings": "（選填）手動輸入 DP，未自動偵測到時使用（以逗號分隔）",
+                    "reset_dpids": "（選填）RESET 指令要送出的 DPID，設備開機後不回應狀態查詢時使用（以逗號分隔）",
+                    "device_sleep_time": "（選填）設備休眠時間（秒）：用於回報狀態後就進入休眠的設備",
+                    "export_config": "將實體設定儲存為範本"
+                }
+            },
+            "device_setup_method": {
+                "title": "設定設備實體",
+                "description": "woowtech home 會嘗試自動找出其餘的設定。如果對您的設備無效，或您想微調設定，請選擇「手動設定設備實體」。",
+                "menu_options": {
+                    "auto_configure_device": "自動找出設備實體",
+                    "pick_entity_type": "手動設定設備實體",
+                    "choose_template": "使用已儲存的範本"
+                }
+            },
+            "device_setup_method_no_specs": {
+                "title": "設定設備實體",
+                "description": "雲端沒有提供這個設備的資料點（DP）：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。目前只知道設備在區網回報的 DP 編號，所以現在無法自動找出設備實體。要自動找出，請關閉這個視窗，5 分鐘後重新新增這個設備；或改為手動設定。",
+                "menu_options": {
+                    "auto_configure_device": "自動找出設備實體",
+                    "pick_entity_type": "手動設定設備實體",
+                    "choose_template": "使用已儲存的範本"
+                }
+            },
+            "auto_configure_device": {
+                "title": "自動設定",
+                "description": "發生錯誤：{err_msg}。如果沒有顯示原因，請查看日誌。",
+                "menu_options": {
+                    "device_setup_method": "回到設定方式"
+                }
+            },
+            "pick_entity_type": {
+                "title": "選擇實體類型",
+                "description": "請選擇要新增的實體類型。",
+                "data": {
+                    "platform_to_add": "選擇實體類型",
+                    "no_additional_entities": "完成實體設定",
+                    "use_template": "匯入範本檔"
+                }
+            },
+            "choose_template": {
+                "title": "匯入範本檔",
+                "description": "範本檔放在 `templates` 目錄（[更多資訊]({templates_info_url})）。",
+                "data": {
+                    "templates": "選擇範本"
+                }
+            },
+            "configure_entity": {
+                "title": "設定實體",
+                "description": "設定對象：{entity}（類型：{platform}）。請填寫詳細資料。除了 `類型` 與 `ID` 之外，其他設定之後都可以在 `設定` 頁面修改。",
+                "data": {
+                    "id": "DP ID",
+                    "friendly_name": "實體的顯示名稱",
+                    "current": "電流",
+                    "current_consumption": "耗電功率",
+                    "voltage": "電壓",
+                    "commands_set": "開／關／停指令組（Open_Close_Stop）",
+                    "positioning_mode": "定位模式",
+                    "current_position_dp": "目前位置（僅限 *position* 模式）",
+                    "set_position_dp": "設定位置（僅限 *position* 模式）",
+                    "stop_switch_dp": "（選填）停止開關（窗簾有「繼續」指令時使用）",
+                    "position_inverted": "反轉 0-100 位置（僅限 *position* 模式）",
+                    "span_time": "完全開啟所需秒數（僅限 *timed* 模式）",
+                    "unit_of_measurement": "（選填）測量單位",
+                    "device_class": "（選填）裝置類別（Device Class）",
+                    "state_class": "（選填）狀態類別（State Class）",
+                    "scaling": "（選填）縮放係數",
+                    "offset": "（選填）偏移量",
+                    "state_on": "開啟值（可用逗號分隔多個）",
+                    "state_off": "關閉值",
+                    "powergo_dp": "電源 DP（通常是 25 或 2）",
+                    "idle_status_value": "閒置狀態值（以逗號分隔）",
+                    "returning_status_value": "返回中狀態值（以逗號分隔）",
+                    "docked_status_value": "已停靠狀態值（以逗號分隔）",
+                    "fault_dp": "故障 DP（通常是 11）",
+                    "battery_dp": "電池狀態 DP（通常是 14）",
+                    "mode_dp": "模式 DP",
+                    "modes": "模式清單",
+                    "return_mode": "返回充電座模式",
+                    "fan_speed_dp": "（選填）風速 DP",
+                    "fan_speeds": "風速清單（以逗號分隔）",
+                    "clean_time_dp": "清掃時間 DP（通常是 33）",
+                    "clean_area_dp": "清掃面積 DP（通常是 32）",
+                    "clean_record_dp": "清掃紀錄 DP（通常是 34）",
+                    "locate_dp": "尋找機器 DP（通常是 31）",
+                    "pause_dp": "暫停 DP",
+                    "paused_state": "暫停狀態值（例如 pause、paused）",
+                    "stop_status": "停止狀態值",
+                    "brightness": "亮度（僅用於白光）",
+                    "brightness_lower": "亮度下限值",
+                    "brightness_upper": "亮度上限值",
+                    "color_temp": "色溫",
+                    "color_temp_reverse": "反轉色溫？",
+                    "color": "顏色",
+                    "color_mode": "顏色模式（又稱工作模式，Work Mode）",
+                    "color_temp_min_kelvin": "最低色溫（K）",
+                    "color_temp_max_kelvin": "最高色溫（K）",
+                    "music_mode": "支援音樂模式？",
+                    "scene": "情境",
+                    "scene_values": "（選填）情境值",
+                    "select_options": "選項值",
+                    "fan_speed_control": "風速控制 DP",
+                    "fan_oscillating_control": "風扇擺頭控制 DP",
+                    "fan_speed_min": "最低風速（整數）",
+                    "fan_speed_max": "最高風速（整數）",
+                    "fan_speed_ordered_list": "風速清單（會取代最低／最高風速），各項以半形逗號「,」分隔",
+                    "fan_direction": "風扇方向 DP",
+                    "fan_direction_forward": "正轉的 DP 字串",
+                    "fan_direction_reverse": "反轉的 DP 字串",
+                    "fan_dps_type": "DP 值類型",
+                    "current_temperature_dp": "目前溫度",
+                    "target_temperature_dp": "目標溫度",
+                    "temperature_step": "（選填）溫度調整間隔",
+                    "min_temperature": "最低溫度",
+                    "max_temperature": "最高溫度",
+                    "precision": "精度（選填，用於 DP 值）",
+                    "target_precision": "目標值精度（選填，用於 DP 值）",
+                    "temperature_unit": "（選填）溫度單位",
+                    "hvac_mode_dp": "（選填）空調模式（HVAC Mode）DP",
+                    "hvac_mode_set": "（選填）空調模式（HVAC Modes）",
+                    "hvac_add_off": "（選填）在空調模式中加入 `OFF`",
+                    "hvac_action_dp": "（選填）空調目前動作（HVAC Action）DP",
+                    "hvac_action_set": "（選填）空調動作（HVAC Actions）",
+                    "preset_dp": "（選填）預設模式（Preset）DP",
+                    "preset_set": "（選填）預設模式（Presets）",
+                    "fan_speed_list": "（選填）風扇支援的風速",
+                    "eco_dp": "（選填）節能（Eco）DP",
+                    "eco_value": "（選填）節能（Eco）值",
+                    "heuristic_action": "（選填）啟用啟發式動作判斷",
+                    "dps_default_value": "（選填）尚未初始化時的預設值",
+                    "restore_on_reconnect": "連線中斷後，還原最後一次在 Home Assistant 設定的值？",
+                    "min_value": "最小值",
+                    "max_value": "最大值",
+                    "step_size": "數值的最小調整間隔",
+                    "is_passive_entity": "被動實體？（需要由整合送出初始值）",
+                    "entity_category": "將實體顯示在此分類",
+                    "humidifier_available_modes": "（選填）設備可用的模式",
+                    "humidifier_current_humidity_dp": "（選填）目前濕度 DP",
+                    "humidifier_mode_dp": "（選填）模式設定 DP",
+                    "humidifier_set_humidity_dp": "（選填）濕度設定 DP",
+                    "min_humidity": "支援的最低濕度",
+                    "max_humidity": "支援的最高濕度",
+                    "alarm_supported_states": "設備支援的狀態",
+                    "receive_dp": "接收訊號的 DP（預設為 202）",
+                    "key_study_dp": "（選填）按鍵學習（Key Study）DP（通常是 7）",
+                    "lock_state_dp": "（選填）門鎖狀態 DP",
+                    "jammed_dp": "（選填）卡住（Jam）DP",
+                    "target_temperature_high_dp": "（選填）目標溫度上限 DP",
+                    "target_temperature_low_dp": "（選填）目標溫度下限 DP",
+                    "color_mode_set": "支援的模式組（不確定時請保留預設值）",
+                    "reset_timer": "（選填）自動將狀態重設為關閉的間隔時間",
+                    "swing_mode_dp": "（選填）上下擺風 DP",
+                    "swing_modes": "（選填）可用的上下擺風選項",
+                    "swing_horizontal_dp": "（選填）左右擺風 DP",
+                    "swing_horizontal_modes": "（選填）可用的左右擺風選項"
+                },
+                "data_description": {
+                    "hvac_mode_set": "每行一組 [ hvac_mode: device_value ] [支援的空調模式]({hvac_modes_url})",
+                    "hvac_action_set": "每行一組 [ hvac_action: device_value ] [支援的空調動作]({hvac_actions_url})",
+                    "preset_set": "每行一組 [ device_value: 顯示名稱 ]",
+                    "scene_values": "每行一組 [ device_value: 顯示名稱 ]",
+                    "select_options": "每行一組 [ device_value: 顯示名稱 ]",
+                    "swing_modes": "每行一組 [ device_value: 顯示名稱 ]",
+                    "swing_horizontal_modes": "每行一組 [ device_value: 顯示名稱 ]",
+                    "alarm_supported_states": "每行一組 [ 支援的狀態: device value ] [支援的狀態]({alarm_states_url})",
+                    "humidifier_available_modes": "每行一組 [ device_value: 顯示名稱 ]",
+                    "fan_speed_list": "每行一組 [ device_value: 顯示名稱 ]",
+                    "device_class": "進一步了解[裝置類別]({device_classes_url})",
+                    "state_class": "進一步了解[狀態類別]({state_classes_url})"
+                }
+            },
+            "add_gateway": {
+                "title": "以 IP 加入網關及其全部子設備（舊式）",
+                "description": "請輸入一個已在您的（OEM）App 中配對好的 Zigbee／藍牙網關的區域網路 IP。woowtech home 會從它的 UDP 廣播辨識它，向雲端 API 取得它的本地金鑰與子設備清單，並自動設定每一個子設備。網關本身不會被加入。",
+                "data": {
+                    "host": "網關 IP 位址",
+                    "gwId": "（選填）網關裝置 ID，網關沒有廣播時填寫"
+                }
+            }
+        }
+    },
+    "exceptions": {
+        "reason_specs_unavailable": {
+            "message": "雲端沒有提供資料點（DP）：可能是雲端呼叫額度用完、方案到期或雲端暫時忙碌，請稍後再試。"
+        }
+    }
+}

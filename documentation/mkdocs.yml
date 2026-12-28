@@ -24,6 +24,7 @@ nav:
   - Guides:
     - Usage:
       - usage/installation.md
+      - usage/relay_mode.md
       - usage/configure_add_device.md
       - usage/configure_edit_device.md
       - usage/devices_delete.md

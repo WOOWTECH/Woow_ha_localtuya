@@ -2,6 +2,7 @@
 
 import asyncio
 import homeassistant.util.ulid as ulid_util
+import inspect
 import os, sys
 import pytest
 import threading
@@ -64,6 +65,12 @@ async def init(config: dict[str, dict[str, Any]], entity_domain, entity_class):
 
 
 def create_entry(config: dict[str, dict[str, Any]]):
+    # HA 2025.1 has no subentries; newer versions require the field.
+    subentries = (
+        {"subentries_data": []}
+        if "subentries_data" in inspect.signature(ConfigEntry).parameters
+        else {}
+    )
     return {
         "data": {"devices": config},
         "disabled_by": None,
@@ -78,6 +85,7 @@ def create_entry(config: dict[str, dict[str, Any]]):
         "unique_id": None,
         "version": 1,
         "source": "user",
+        **subentries,
     }
 
 

@@ -19,8 +19,8 @@ from homeassistant.const import (
     EntityCategory,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    ATTR_VIA_DEVICE,
 )
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
@@ -47,6 +47,11 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# HA 2026.8 replaced the `via_device` identifier with `via_device_id`, and raises
+# when Home Assistant itself re-adds an entity that still passes the old one (as
+# it does after an entity_id rename). Older releases only know the old one.
+_HAS_VIA_DEVICE_ID = "via_device_id" in DeviceInfo.__annotations__
 
 
 async def async_setup_entry(
@@ -221,17 +226,30 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
     def device_info(self):
         """Return device information for the device registry."""
         device_config = self._device_config
-        device_info = DeviceInfo(
+        return DeviceInfo(
             # Serial numbers are unique identifiers within a specific domain
             identifiers={(DOMAIN, f"local_{device_config.id}")},
             name=device_config.name,
             manufacturer="Tuya",
             model=f"{device_config.model} ({device_config.id})",
             sw_version=device_config.protocol_version,
+            **self._gateway_link(),
         )
-        if self._device.is_subdevice and self._device.id != self._device.gateway.id:
-            device_info[ATTR_VIA_DEVICE] = (DOMAIN, f"local_{self._device.gateway.id}")
-        return device_info
+
+    def _gateway_link(self) -> dict:
+        """The DeviceInfo key that places a sub-device under its gateway."""
+        device = self._device
+        if not device.is_subdevice or device.id == device.gateway.id:
+            return {}
+
+        parent = (DOMAIN, f"local_{device.gateway.id}")
+        if not _HAS_VIA_DEVICE_ID:
+            return {"via_device": parent}
+
+        registry = dr.async_get(self.hass)
+        found = registry.async_get_device_by_identifier(parent, device.entry_id)
+        # A gateway that is not registered yet leaves the link as it was.
+        return {"via_device_id": found.id} if found else {}
 
     @property
     def name(self) -> str:

@@ -30,3 +30,5 @@ If you haven't added the repository to `HACS`.
     b. If you've set up a `cloud` account, you should have all the necessary information
     <br> [Get authentication data](../cloud_api.md/#get-authorization-data).
 
+!!! info "woowtech home build"
+    In the 渥屋家庭 woowtech home build, new gateway setups use [relay mode](relay_mode.md) (no cloud project, Access ID or Secret needed). The cloud API fields above are only for the legacy cloud-credentials mode.

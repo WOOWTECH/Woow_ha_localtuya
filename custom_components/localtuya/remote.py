@@ -93,6 +93,16 @@ CODE_STORAGE_VERSION = 1
 SOTRAGE_KEY = "localtuya_remotes_codes"
 
 
+class CodesStorage:
+    """The codes file, one copy in memory for all the IR remotes of one HA."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.store = Store(hass, CODE_STORAGE_VERSION, SOTRAGE_KEY)
+        self.lock = asyncio.Lock()
+        self.codes = {}  # {remote's device id: {device: {command: code}}}
+        self.loaded = False
+
+
 def flow_schema(dps):
     """Return schema used in config flow."""
     return {
@@ -147,16 +157,28 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
 
         self._last_code = None
 
-        self._codes = {}  # Contains only device commands.
-        self._global_codes = {}  # contains all devices commands.
+        # Shared: with a copy each, saving one remote's erased the others' codes.
+        self._storage = self.hass.data.setdefault(SOTRAGE_KEY, CodesStorage(self.hass))
+        self._codes = self._storage.codes  # Commands of every remote, by its id.
 
-        self._codes_storage = Store(self.hass, CODE_STORAGE_VERSION, SOTRAGE_KEY)
-
-        self._storage_loaded = False
+        # A new remote has no state to restore, and it must not refuse as "off".
+        self._attr_is_on = True
 
         self._attr_supported_features = (
             RemoteEntityFeature.LEARN_COMMAND | RemoteEntityFeature.DELETE_COMMAND
         )
+
+    @property
+    def _storage_loaded(self):
+        return self._storage.loaded
+
+    @property
+    def _global_codes(self):
+        """Contains all devices commands."""
+        devices = {}
+        for remote_codes in self._codes.values():
+            devices.update(remote_codes)
+        return devices
 
     @property
     def _ir_control_type(self):
@@ -232,6 +254,8 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
 
         async with self._lock:
             for command in commands:
+                # Only a code reported from now on answers this learn.
+                self._event.clear()
                 await self.send_signal(ControlMode.STUDY, rf=is_rf)
                 persistent_notification.async_create(
                     self.hass,
@@ -271,8 +295,9 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
         if not self._storage_loaded:
             await self._async_load_storage()
 
-        for command in commands:
-            await self._delete_command(device, command)
+        async with self._storage.lock:
+            for command in commands:
+                await self._delete_command(device, command)
 
     async def send_signal(self, control, base64_code=None, rf=False):
         """Send command to the remote device."""
@@ -366,44 +391,39 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
 
         # For now this only works if the command is in the list of commands of this device.
         devices_data[device].pop(command)
-        if device in self._global_codes:
-            self._global_codes.pop(device)
-        await self._codes_storage.async_save(codes_data)
+        await self._storage.store.async_save(codes_data)
 
     async def save_new_command(self, device, command, code) -> None:
         """Store new code into stoarge."""
         if not self._storage_loaded:
             await self._async_load_storage()
 
-        device_unqiue_id = self._device_id
-        codes = self._codes
+        async with self._storage.lock:
+            device_unqiue_id = self._device_id
+            codes = self._codes
 
-        if device_unqiue_id not in codes:
-            codes[device_unqiue_id] = {}
+            if device_unqiue_id not in codes:
+                codes[device_unqiue_id] = {}
 
-        # device_data = {command: {ATTR_COMMAND: code, ATTR_COMMAND_TYPE: command_type}}
-        device_data = {command: code}
+            # device_data = {command: {ATTR_COMMAND: code, ATTR_COMMAND_TYPE: command_type}}
+            device_data = {command: code}
 
-        if device in codes[device_unqiue_id]:
-            codes[device_unqiue_id][device].update(device_data)
-        else:
-            codes[device_unqiue_id][device] = device_data
+            if device in codes[device_unqiue_id]:
+                codes[device_unqiue_id][device].update(device_data)
+            else:
+                codes[device_unqiue_id][device] = device_data
 
-        self._global_codes[device] = device_data
-        await self._codes_storage.async_save(codes)
+            await self._storage.store.async_save(codes)
 
     async def _async_load_storage(self):
         """Load code and flag storage from disk."""
         # Exception is intentionally not trapped to
         # provide feedback if something fails.
-        # await self._codes_storage._async_migrate_func(1, 1, self._codes)
-        self._codes.update(await self._codes_storage.async_load() or {})
-
-        if self._codes:
-            for dev in self._codes.keys():
-                self._global_codes.update(self._codes[dev])
-
-        self._storage_loaded = True
+        # await self._storage.store._async_migrate_func(1, 1, self._codes)
+        async with self._storage.lock:
+            if not self._storage.loaded:
+                self._codes.update(await self._storage.store.async_load() or {})
+                self._storage.loaded = True
 
     # No need to restore state for a remote
     async def restore_state_when_connected(self):

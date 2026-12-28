@@ -1,5 +1,8 @@
 # Cloud API Setup
 
+!!! info "woowtech home build: relay mode is the default for new setups"
+    This page describes the legacy cloud-credentials mode (your own cloud project, Access ID/Secret and User ID). In the 渥屋家庭 woowtech home build, new setups use [relay mode](usage/relay_mode.md) instead and need none of the steps below. Existing installs that already hold cloud credentials keep working unchanged.
+
 The Tuya integration integrates all Powered by Tuya devices you have added to the Tuya Smart and Tuya Smart Life apps.
 
 !!! note

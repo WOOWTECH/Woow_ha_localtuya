@@ -302,6 +302,9 @@ class MessageDispatcher(ContextualLogger):
             future = self.listeners.pop(seqno)
             if isinstance(future, asyncio.Future) and not future.done():
                 future.set_exception(TimeoutError(reason))
+                # Read it here: a waiter cancelled in the same moment never
+                # does, and asyncio then logs an ERROR for it.
+                future.exception()
 
     def register(self, seqno, cmd, cid=None):
         """Register a listener for `seqno` and return its future.
@@ -624,6 +627,11 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self._request_lock = asyncio.Lock()  # To serialize seqno use
         self._subdev_cycle: set = set()  # cids seen in the current hub report
         self._serves_subdevices = False  # set once a request carries a cid
+        self.data_unvalid_seen = False  # a readable "data unvalid" reply arrived
+        # What this connection tells about the local key (see key_in_doubt).
+        self.heard = False  # the device sent something
+        self.readable = False  # a payload was readable with the key
+        self.unreadable = False  # a payload was not
         self.enable_debug(enable_debug)
 
     def set_version(self, protocol_version):
@@ -696,6 +704,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 return
 
             decoded_message: dict = self._decode_payload(msg.payload)
+            if not isinstance(decoded_message, dict):
+                return  # "data unvalid" nobody asked about
             cid = None
 
             # Sub-devices query message.
@@ -836,6 +846,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
     def data_received(self, data):
         """Received data from device."""
         # self.debug("received data=%r", binascii.hexlify(data), force=True)
+        self.heard = True
         self.dispatcher.add_data(data)
 
     def connection_lost(self, exc):
@@ -1135,8 +1146,21 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         else:
             self.dps_to_request.update({str(index): None for index in dp_indicies})
 
+    @property
+    def key_in_doubt(self) -> bool:
+        """Nothing on this connection was readable with the local key.
+
+        Either the device stayed completely silent, or it only sent payloads that
+        could not be read: both are what a device does after it was paired again.
+        Protocol 3.4 and later prove the key in the session handshake.
+        """
+        if self.version >= 3.4 or self.readable:
+            return False
+        return self.unreadable or not self.heard
+
     def _decode_payload(self, payload):
         cipher = AESCipher(self.local_key)
+        received = bool(payload)
 
         if self.version == 3.4:
             # 3.4 devices encrypt the version header in addition to the payload
@@ -1178,6 +1202,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                         len(payload),
                         ex,
                     )
+                    self.unreadable = self.unreadable or received
                     return self.error_json(ERR_PAYLOAD)
 
                 # self.debug("decrypted 3.x payload=%r", payload)
@@ -1191,6 +1216,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                     return self.error_json(ERR_JSON, payload)
 
             if "data unvalid" in payload:  # codespell:ignore
+                self.data_unvalid_seen = True
+                self.readable = True
                 # On a gateway the reply concerns one sub-device, and some hubs
                 # answer this way when polled without a cid. Switching the whole
                 # shared connection to type_0d would change how every other
@@ -1212,8 +1239,11 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.debug("Deciphered data = %r", payload)
         try:
             json_payload = json.loads(payload)
+            self.readable = True
         except Exception as ex:
             json_payload = self.error_json(ERR_JSON, payload)
+            # A wrong key can also "decrypt" to nothing, or to noise.
+            self.unreadable = self.unreadable or received
 
             if "devid not" in payload:  # DeviceID Not found.
                 raise ValueError(f"DeviceID [{self.id}] Not found")
@@ -1295,12 +1325,9 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.remote_nonce = payload[:16]
         hmac_check = hmac.new(self.local_key, self.local_nonce, sha256).digest()
 
-        if hmac_check != payload[16:48]:
-            self.debug(
-                "session key negotiation step 2 failed HMAC check! wanted=%r but got=%r",
-                binascii.hexlify(hmac_check),
-                binascii.hexlify(payload[16:48]),
-            )
+        if not hmac.compare_digest(hmac_check, payload[16:48]):
+            self.debug("session key negotiation step 2 failed HMAC check")
+            return False
 
         # self.debug("session local nonce: %r remote nonce: %r", self.local_nonce, self.remote_nonce)
         rkey_hmac = hmac.new(self.local_key, self.remote_nonce, sha256).digest()
@@ -1325,7 +1352,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 self.local_key, use_base64=False, pad=False, iv=iv
             )[12:28]
 
-        self.debug("Session key negotiate success! session key: %r", self.local_key)
+        self.debug("Session key negotiation succeeded")
         return True
 
     # adds protocol header (if needed) and encrypts
@@ -1495,7 +1522,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             json_data["reqType"] = reqType
         if "t" in json_data:
             t = time.time()
-            json_data["uid"] = int(t) if json_data["t"] == "int" else str(int(t))
+            json_data["t"] = int(t) if json_data["t"] == "int" else str(int(t))
 
         payload = json.dumps(json_data, separators=(",", ":")) if json_data else ""
 

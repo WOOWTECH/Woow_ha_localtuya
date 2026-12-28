@@ -16,7 +16,7 @@
             "empty_dps": "A conexão com o dispositivo foi bem-sucedida, mas nenhum ponto de dados foi encontrado. Tente configurar novamente. Se o problema persistir, abra uma nova issue (incluindo os registros de depuração)."
         },
         "step": {
-            "user": {
+            "legacy_cloud": {
                 "title": "Configuração da conta da API de Nuvem",
                 "description": "Configure as credenciais usadas para conectar à API de Nuvem da Tuya.",
                 "data": {
@@ -94,7 +94,7 @@
             },
             "configure_device": {
                 "title": "Configurar conectividade do dispositivo",
-                "description": "Configure os detalhes do dispositivo{for_device} que estiverem vazios (se houver) para permitir que o LocalTuya conecte ao dispositivo.",
+                "description": "Configure os detalhes do dispositivo{for_device} que estiverem vazios (se houver) para permitir que o woowtech home conecte ao dispositivo.",
                 "data": {
                     "friendly_name": "Nome do Dispositivo",
                     "host": "Endereço IP",
@@ -114,7 +114,7 @@
             },
             "device_setup_method": {
                 "title": "Configurar entidades do dispositivo",
-                "description": "O LocalTuya tentará descobrir o restante da configuração automaticamente. No entanto, se isso não funcionar para o seu dispositivo ou se você quiser ajustar configurações, escolha a opção `manual`.",
+                "description": "O woowtech home tentará descobrir o restante da configuração automaticamente. No entanto, se isso não funcionar para o seu dispositivo ou se você quiser ajustar configurações, escolha a opção `manual`.",
                 "menu_options": {
                     "auto_configure_device":"Descobrir entidades do dispositivo automaticamente",
                     "pick_entity_type": "Configurar entidades do dispositivo manualmente",
@@ -270,5 +270,5 @@
             }
         }
     },
-    "title": "LocalTuya"
+    "title": "woowtech home"
 }

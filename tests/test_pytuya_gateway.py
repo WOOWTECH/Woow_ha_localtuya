@@ -5,6 +5,7 @@ Every case here reproduces something observed on a real Zemismart M1 hub with
 """
 
 import asyncio
+import gc
 
 import pytest
 
@@ -12,6 +13,10 @@ from custom_components.localtuya.core.pytuya import (
     MessageDispatcher,
     split_subdev_report,
 )
+
+
+# Other tests' harness replaces this one.
+_GET_RUNNING_LOOP = asyncio.get_running_loop
 
 
 def _dispatcher():
@@ -43,6 +48,31 @@ async def test_abort_fails_waiters_instead_of_cancelling_them():
         await future
     assert not future.cancelled()
     assert d.listeners == {}
+
+
+async def test_abort_leaves_no_unread_error_behind_a_cancelled_waiter():
+    """A 3.4/3.5 hub with a new key hangs up during the handshake: the session is
+    aborted and the connect task cancelled in one go, and Home Assistant logged
+    "Future exception was never retrieved" as an ERROR on every retry (seen with
+    Python 3.14, as current Home Assistant runs)."""
+    d = _dispatcher()
+    loop = _GET_RUNNING_LOOP()
+    reported = []
+    previous = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    try:
+        waiter = loop.create_task(d.wait_for(MessageDispatcher.SESS_KEY_SEQNO, 3))
+        await asyncio.sleep(0)
+        d.abort("session closed")
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        del waiter
+        await asyncio.sleep(0)
+        gc.collect()
+    finally:
+        loop.set_exception_handler(previous)
+    assert reported == []
 
 
 KNOWN = {f"c{i}" for i in range(6)}
