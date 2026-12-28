@@ -59,6 +59,18 @@ async def test_fake_gateway_keeps_session_when_child_has_no_status(monkeypatch):
     iface.keep_alive.assert_called_once_with(False, gateway._hub_caps)
 
 
+async def test_a_working_connection_is_remembered_for_the_key_service(monkeypatch):
+    gateway = await _gateway_device()
+    monkeypatch.setattr(
+        coordinator, "pytuya_connect", AsyncMock(return_value=_fake_interface())
+    )
+    assert not gateway._connected_since_key_refresh
+
+    await gateway._make_connection()
+
+    assert gateway._connected_since_key_refresh
+
+
 async def test_fake_gateway_drops_session_on_key_failure(monkeypatch):
     gateway = await _gateway_device()
 
@@ -90,3 +102,63 @@ async def test_connect_retries_are_paced(monkeypatch):
 
     assert not gateway.connected
     assert sleeps[:2] == [coordinator.CONNECT_RETRY_DELAY, coordinator.CONNECT_RETRY_DELAY * 2]
+
+
+_CREATE_TASK = asyncio.create_task  # init() replaces it for the whole session
+
+
+def _hub_child(name, connect):
+    child = Mock(name=name)
+    child.async_connect = connect
+    child.close = AsyncMock()
+    return child
+
+
+async def test_a_silent_sub_device_does_not_hold_back_the_others(monkeypatch):
+    """A lamp switched off at the wall takes 25s to give up."""
+    monkeypatch.setattr(coordinator, "SUBDEVICE_CONNECT_STAGGER", 0.01)
+    gateway = await _gateway_device()
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    gateway._interface = _fake_interface()
+    release, asked = asyncio.Event(), []
+
+    def child(name, answers):
+        async def connect():
+            asked.append(name)
+            if not answers:
+                await release.wait()
+
+        return _hub_child(name, connect)
+
+    gateway.sub_devices = {
+        "off1": child("off1", False),
+        "off2": child("off2", False),
+        "on": child("on", True),
+    }
+    round_ = asyncio.create_task(gateway._connect_subdevices())
+    await asyncio.sleep(0.2)
+
+    assert asked == ["off1", "off2", "on"]
+    assert not round_.done()  # the round still waits for the silent ones
+    release.set()
+    await asyncio.wait_for(round_, 1)
+
+
+async def test_sub_devices_that_answer_are_connected_one_at_a_time(monkeypatch):
+    gateway = await _gateway_device()
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    gateway._interface = _fake_interface()
+    log = []
+
+    def child(name):
+        async def connect():
+            log.append(f"start {name}")
+            await asyncio.sleep(0.01)
+            log.append(f"end {name}")
+
+        return _hub_child(name, connect)
+
+    gateway.sub_devices = {"a": child("a"), "b": child("b")}
+    await gateway._connect_subdevices()
+
+    assert log == ["start a", "end a", "start b", "end b"]

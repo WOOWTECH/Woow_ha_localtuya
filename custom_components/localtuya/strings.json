@@ -20,7 +20,10 @@
             "invalid_relay_url": "Enter a full web address starting with https://.",
             "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
             "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
-            "no_devices_added": "No sub-device could be added from this gateway.{details}\nPress a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
+            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Restart the gateway and try again. If it keeps happening, this gateway model cannot be added with the key service yet; please report it.",
+            "children_in_other_entry": "All {skipped} sub-devices of this gateway are already set up in another woowtech home entry, so there is nothing to add. To move them to the key service, delete that entry (or delete those sub-devices from their device pages), then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
+            "no_devices_added": "No sub-device could be added from this gateway; the list above says why for each one. Press a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
+            "no_devices_added_specs": "The gateway was verified, but the cloud did not provide the data points of its sub-devices, so none could be added. The cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Try again later. If it keeps happening, contact whoever runs the key service. Each sub-device is listed above.",
             "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices."
         },
         "step": {
@@ -44,7 +47,7 @@
             },
             "gateway": {
                 "title": "Add a gateway",
-                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service.",
+                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service.{details}",
                 "data": {
                     "gateway_id": "Gateway device ID",
                     "account": "Owner account of the woowtech home app (email or phone)",
@@ -201,7 +204,7 @@
             },
             "add_relay_gateway": {
                 "title": "Add or update a gateway",
-                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service. Entering a gateway that is already added updates its details: use this after the gateway was paired again or its tag changed.",
+                "description": "Enter the four details of one woowtech home gateway. The name tag is the code the installer added after the gateway's name in the app, for example 7Kq9mP2xLd4Z in \"Living room gateway #7Kq9mP2xLd4Z\". The IP address is only used inside this Home Assistant to find the gateway; it is never sent to the key service. Entering a gateway that is already added updates its details: use this after the gateway was paired again or its tag changed.{details}",
                 "data": {
                     "gateway_id": "Gateway device ID",
                     "account": "Owner account of the woowtech home app (email or phone)",
@@ -212,6 +215,19 @@
             "relay_gateway_confirm": {
                 "title": "Save the gateway",
                 "description": "{gateway}: {added} sub-devices will be added, {skipped} already configured, {failed} failed.{details}\n\nPress Submit to save."
+            },
+            "device_setup_method_no_specs": {
+                "title": "Configure device entities",
+                "description": "The cloud did not provide the data points of this device: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Only the data point numbers the device reports on your network are known, so automatic discovery cannot work now. For automatic discovery, close this window, wait 5 minutes and add the device again; or configure the device by hand.",
+                "menu_options": {
+                    "auto_configure_device": "Discover device entities automatically",
+                    "pick_entity_type": "Configure device entities manually",
+                    "choose_template": "Use saved template"
+                }
+            },
+            "confirm_none_added": {
+                "title": "Nothing was added",
+                "description": "No device could be added.\nFailed: {failed}{failed_list}"
             }
         },
         "error": {
@@ -229,12 +245,22 @@
             "invalid_relay_url": "Enter a full web address starting with https://.",
             "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
             "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
-            "no_devices_added": "No sub-device could be added from this gateway.{details}\nPress a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
+            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Restart the gateway and try again. If it keeps happening, this gateway model cannot be added with the key service yet; please report it.",
+            "children_in_other_entry": "All {skipped} sub-devices of this gateway are already set up in another woowtech home entry, so there is nothing to add. To move them to the key service, delete that entry (or delete those sub-devices from their device pages), then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
+            "children_under_other_gateway": "All {skipped} sub-devices of this gateway are already set up under another gateway in this entry, for example because the gateway was replaced. Delete those sub-devices from their device pages, then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
+            "no_devices_added": "No sub-device could be added from this gateway; the list above says why for each one. Press a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
+            "no_devices_added_specs": "The gateway was verified, but the cloud did not provide the data points of its sub-devices, so none could be added. The cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Try again later. If it keeps happening, contact whoever runs the key service. Each sub-device is listed above.",
+            "specs_unavailable": "The cloud did not provide the data points of this device: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Close this window, wait 5 minutes, then open the settings again.",
             "unknown": "An unknown error occurred.\n{ex}."
         },
         "progress": {
             "onboard_gateway": "Contacting the gateway and reading every sub-device. A hub with many children answers slowly, so this can take several minutes."
         }
     },
-    "title": "woowtech home"
+    "title": "woowtech home",
+    "exceptions": {
+        "reason_specs_unavailable": {
+            "message": "The cloud did not provide the data points (quota used up, plan expired or cloud busy); try again later."
+        }
+    }
 }

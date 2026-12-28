@@ -52,6 +52,8 @@ RECONNECT_MAX_INTERVAL = timedelta(seconds=60)
 RECONNECT_HUB_MAX_INTERVAL = timedelta(seconds=10)
 # Seconds to wait between the immediate connect retries of one connect cycle.
 CONNECT_RETRY_DELAY = 1.5
+# How long a sub-device that does not answer holds back the next one.
+SUBDEVICE_CONNECT_STAGGER = 3
 # Subdevice: Offline events before disconnecting the device, around 5 minutes
 MIN_OFFLINE_EVENTS = 5 * 60 // HEARTBEAT_INTERVAL
 
@@ -132,9 +134,12 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self._pending_status: dict[str, dict[str, Any]] = {}
 
         self.is_closing = False
+        # Relay mode: a failure after a working connection is worth asking about.
+        self._connected_since_key_refresh = False
         self._task_connect: asyncio.Task | None = None
         self._task_reconnect: asyncio.Task | None = None
         self._task_shutdown_entities: asyncio.Task | None = None
+        self._task_key_check: asyncio.Task | None = None
         self._unsub_refresh: CALLBACK_TYPE | None = None
         self._unsub_new_entity: CALLBACK_TYPE | None = None
 
@@ -151,6 +156,11 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             self.dps_to_request[dp.split(" ")[0]] = None
 
         self.set_logger(_LOGGER, dev.id, dev.enable_debug, self.friendly_name)
+
+    @property
+    def entry_id(self) -> str:
+        """The config entry this device belongs to."""
+        return self._entry.entry_id
 
     @property
     def friendly_name(self):
@@ -213,14 +223,60 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             await self._task_connect
 
     async def _connect_subdevices(self):
-        """Gateway: connect to sub-devices one by one."""
+        """Gateway: connect to sub-devices one by one.
+
+        A sub-device that answers is finished before the next one starts. One
+        that does not (switched off at the wall) takes 25s to give up, and in
+        relay mode may then wait for the key service: it only holds the next one
+        back for SUBDEVICE_CONNECT_STAGGER seconds.
+        """
         if not self.sub_devices:
             return
 
-        for subdevice in self.sub_devices.values():
+        interface = self._interface
+        connecting: list[asyncio.Task] = []
+        for subdevice in list(self.sub_devices.values()):
             if not self.connected or self.is_closing:
                 break
-            await subdevice.async_connect()
+            connecting.append(asyncio.create_task(subdevice.async_connect()))
+            await asyncio.wait(connecting[-1:], timeout=SUBDEVICE_CONNECT_STAGGER)
+
+        for result in await asyncio.gather(*connecting, return_exceptions=True):
+            if isinstance(result, Exception):
+                self.warning(f"Failed to connect a sub-device: {result}")
+
+        # Every sub-device has been asked by now.
+        if (
+            self._interface is interface
+            and getattr(interface, "key_in_doubt", False) is True
+        ):
+            self._start_key_check(interface)
+
+    def _start_key_check(self, interface):
+        """Relay mode: ask for the gateway's key while the stored one is in doubt."""
+        if not relay_support.is_relay_entry(self._entry.data) or self.is_closing:
+            return
+        if self._task_key_check is None or self._task_key_check.done():
+            self._task_key_check = asyncio.create_task(self._check_hub_key(interface))
+
+    async def _check_hub_key(self, interface):
+        """A 3.1-3.3 gateway that was paired again still accepts the connection.
+
+        It may even keep answering heartbeats, so nothing fails in a way that
+        would ask for the new key, and the entities go on showing their last
+        state. Ask while this connection lasts; the refresher rations the calls.
+        """
+        self.warning(
+            "Nothing from this gateway is readable with the stored local key "
+            "(was it paired again?); asking the key service"
+        )
+        while (
+            not self.is_closing
+            and self._interface is interface
+            and interface.key_in_doubt is True
+        ):
+            await self._update_local_key()
+            await asyncio.sleep(relay_support.REFRESH_INTERVAL_OK)
 
     async def _make_connection(self):
         """Subscribe localtuya entity events."""
@@ -359,6 +415,8 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         # Connect and configure the entities, at this point the device should be ready to get commands.
         if self.connected and not self.is_closing:
             self.debug(f"Success: connected to: {host}", force=True)
+            if getattr(self._interface, "key_in_doubt", False) is not True:
+                self._connected_since_key_refresh = True
             # Attempt to restore status for all entities that need to first set
             # the DPS value before the device will respond with status.
             for entity in self._entities:
@@ -406,6 +464,15 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
             self._interface.keep_alive(len(self.sub_devices) > 0, self._hub_caps)
 
+            # A gateway that sent nothing at all will be dropped by the heartbeat
+            # before its sub-devices give up, so it is checked right away.
+            if (
+                self.holds_hub_connection
+                and getattr(self._interface, "heard", True) is False
+                and self._interface.key_in_doubt is True
+            ):
+                self._start_key_check(self._interface)
+
         # If not connected try to handle the errors.
         if not self.connected and not self.is_closing:
             if update_localkey:
@@ -442,7 +509,12 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
         self.is_closing = True
 
-        tasks = [self._task_shutdown_entities, self._task_reconnect, self._task_connect]
+        tasks = [
+            self._task_shutdown_entities,
+            self._task_reconnect,
+            self._task_connect,
+            self._task_key_check,
+        ]
         pending_tasks = [task for task in tasks if task and task.cancel()]
         await asyncio.gather(*pending_tasks, return_exceptions=True)
 
@@ -598,6 +670,10 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         configured with the old one. The refresh is shared by all children of
         the gateway (relay_support.RelayKeyRefresher) and the new key is
         written to all of them in one update, so the entry reloads once.
+
+        Known gap: a 3.4/3.5 gateway whose session handshake fails with the old
+        key never gets here, so after a re-pair it is updated by hand
+        ("add or update a gateway").
         """
         gateways = {g[CONF_GATEWAY_ID] for g in self._entry.data.get(CONF_GATEWAYS, [])}
         gw_id = self._device_config.device_config.get(CONF_GATEWAY_ID)
@@ -608,7 +684,9 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             return self.info("Ensure that localkey hasn't changed and it's correct")
 
         self.info("Trying to update local-key...")
-        new_key = await refresher.refresh(gw_id)
+        was_working = self._connected_since_key_refresh
+        self._connected_since_key_refresh = False
+        new_key = await refresher.refresh(gw_id, self.local_key, was_working)
         if not new_key or new_key == self.local_key:
             return
 

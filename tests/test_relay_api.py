@@ -11,7 +11,7 @@ import logging
 import traceback
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import aiohttp
 import pytest
@@ -19,7 +19,10 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
 
+from custom_components.localtuya import relay_support
 from custom_components.localtuya.core import relay_api
+from custom_components.localtuya.core.ha_entities import get_dp_values
+from custom_components.localtuya.core.ha_entities.base import CLOUD_VALUE
 from custom_components.localtuya.core.helpers import gateway_children, get_gateway_by_deviceid
 from custom_components.localtuya.core.relay_api import RelayCloudApi, RelayError
 
@@ -86,6 +89,7 @@ class FakeBroker:
         self.gateways = {}
         self.calls: list[Call] = []
         self.scripted: dict[str, list] = {}
+        self.failing: dict[str, tuple[int, str]] = {}  # one route is down
         self.delay = 0.0
         self.base_url = ""
 
@@ -113,6 +117,9 @@ class FakeBroker:
         if self.scripted.get(gw_id):
             status, text, content_type = self.scripted[gw_id].pop(0)
             return web.Response(status=status, text=text, content_type=content_type)
+        if request.path in self.failing:
+            status, code = self.failing[request.path]
+            return web.json_response({"ok": False, "error": code}, status=status)
         gw = self.gateways.get(gw_id)
         if not gw or gw["account"] != body["account"] or gw["tag"] != body["tag"]:
             return web.json_response({"ok": False, "error": "verification_failed"}, status=403)
@@ -137,6 +144,7 @@ class FakeBroker:
                     "online": True,
                 },
                 "children": gw["children"],
+                **({"specs_unavailable": True} if gw.get("specs_unavailable") else {}),
             }
         )
 
@@ -230,6 +238,38 @@ async def test_dps_data_is_served_without_network(two_gateways):
     assert await api.async_get_device_functions("unknown") == {}
     assert len(two_gateways.calls) == before
     assert set(api.cached_device_list) == {"bf01lampa", "bf02plugA"}
+
+
+@pytest.mark.parametrize(
+    "in_the_app,shown",
+    [
+        (f"客廳網關 #{TAG_A}", "客廳網關"),
+        (f"客廳網關 {TAG_A}", "客廳網關"),
+        (f"#{TAG_A} 客廳網關", "客廳網關"),
+        (f"#{TAG_A}", GW_A),
+        ("客廳網關", "客廳網關"),
+        # A tag added earlier and not deleted is still accepted by the broker.
+        (f"客廳網關 #0ldTag9aB3cD #{TAG_A}", "客廳網關"),
+        (f"客廳網關 #{TAG_A} ＃0ldTag9aB3cD", "客廳網關"),
+        (f"#0ldTag9aB3cD #{TAG_A}", GW_A),
+        # Not shaped like a tag from the installer page: part of the name.
+        (f"網關 #2 #{TAG_A}", "網關 #2"),
+        (f"Hub #upstairs-hall #{TAG_A}", "Hub #upstairs-hall"),
+    ],
+)
+async def test_the_gateway_name_is_kept_without_the_tag(two_gateways, in_the_app, shown):
+    # The name reaches device lists, messages and the log; the tag must not.
+    two_gateways.gateways[GW_A]["name"] = in_the_app
+    api = make_api(two_gateways)
+
+    devices = await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    assert devices[GW_A]["name"] == shown
+    assert api.device_list[GW_A]["name"] == shown
+
+    listed = make_api(two_gateways, [GATEWAY_A])
+    await listed.async_get_devices_list()
+    assert listed.device_list[GW_A]["name"] == shown
 
 
 async def test_refresh_updates_key_and_membership_but_keeps_known_data(two_gateways):
@@ -523,18 +563,30 @@ async def test_client_errors_and_unavailable_are_not_retried(two_gateways, statu
 
 async def test_a_transient_failure_is_retried_once(two_gateways):
     api = make_api(two_gateways)
-    two_gateways.error(GW_A, 502, "upstream_error")
+    error_page = "<html>bad gateway</html>"
+    two_gateways.script(GW_A, 502, error_page, "text/html")
 
     await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
     assert len(two_gateways.calls) == 2 and GW_A in api.device_list
 
-    two_gateways.error(GW_B, 502, "upstream_error")
-    two_gateways.error(GW_B, 502, "upstream_error")
-    two_gateways.error(GW_B, 502, "upstream_error")
+    for _ in range(3):
+        two_gateways.script(GW_B, 502, error_page, "text/html")
     with pytest.raises(RelayError) as exc:
         await api.async_onboard_gateway(GW_B, ACCOUNT_B, TAG_B)
     assert exc.value.code == "upstream_error"
     assert len(two_gateways.calls_for(gateway_id=GW_B)) == 2  # not three
+
+
+async def test_the_brokers_own_upstream_error_is_not_retried(two_gateways):
+    """It already asked Tuya: asking again at once only spends the shared quota."""
+    api = make_api(two_gateways)
+    two_gateways.error(GW_A, 502, "upstream_error")
+
+    with pytest.raises(RelayError) as exc:
+        await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    assert exc.value.code == "upstream_error"
+    assert len(two_gateways.calls) == 1
 
 
 # ---------------------------------------------------------------- transport details
@@ -582,6 +634,29 @@ class StubSession:
         if self.exc:
             raise self.exc
         return self.response
+
+
+async def test_nothing_is_sent_over_plain_http():
+    """An entry stored with an http address must not put the tag on the wire."""
+    session = StubSession(exc=AssertionError("a request was made"))
+    api = RelayCloudApi(session, "http://broker.invalid")
+    with pytest.raises(RelayError) as exc:
+        await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert exc.value.code == "network"
+    assert session.posts == 0
+
+
+async def test_redirects_are_not_followed(two_gateways):
+    """A 307 would post the three values again, wherever it points."""
+    api = make_api(two_gateways)
+    two_gateways.script(GW_A, 307, "", "text/plain")
+    with patch.object(
+        two_gateways.session, "post", wraps=two_gateways.session.post
+    ) as post:
+        with pytest.raises(RelayError) as exc:
+            await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert exc.value.code == "upstream_error"
+    assert post.call_args.kwargs["allow_redirects"] is False
 
 
 async def test_timeout_is_a_network_error_and_is_not_retried():
@@ -851,3 +926,197 @@ async def test_a_device_id_is_never_claimed_twice(two_gateways):
     assert api.device_list["bf01lampa"]["node_id"] == "a4c1a001"
     assert api.device_list[GW_A]["gateway_id"] is None and "node_id" not in api.device_list[GW_A]
     assert set(gateway_children(GW_B, api.device_list)) == {"bf11motionb"}
+
+
+# ------------------------------------ the cloud withholds DP specs (quota, plan)
+def withhold_specs(gw, *ids):
+    """The broker's answer then: keys as usual, a flag, and no datapoints for
+    `ids` (every child without them)."""
+    gw["specs_unavailable"] = True
+    for row in gw["children"]:
+        if not ids or row["id"] in ids:
+            row["dps_data"] = {}
+
+
+def marked(api):
+    return {k for k, v in api.device_list.items() if v.get(relay_api.SPECS_UNAVAILABLE)}
+
+
+async def test_withheld_specs_are_not_an_error_and_mark_only_the_empty_children(
+    two_gateways, caplog
+):
+    withhold_specs(two_gateways.gateways[GW_A], "bf02plugA")
+    api = make_api(two_gateways, [GATEWAY_A, GATEWAY_B])
+
+    assert await api.async_get_devices_list() == "ok"
+
+    assert api.errors == {}
+    assert api.device_list[GW_A]["local_key"] == KEY_A
+    assert api.device_list["bf02plugA"]["local_key"] == KEY_A
+    assert marked(api) == {"bf02plugA"}  # not the hub, not the lamp, not gateway B
+
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)  # said once, not every time
+    assert caplog.text.count("without all datapoint specs") == 1
+    assert_no_secrets(caplog.text)
+
+
+async def test_the_first_key_recovery_after_a_restart_still_gets_the_key(two_gateways):
+    """Broker data lives in memory, so that first recovery is a full onboard."""
+    withhold_specs(two_gateways.gateways[GW_A])
+    api = make_api(two_gateways, [GATEWAY_A])
+    refresher = relay_support.RelayKeyRefresher(api, interval=0)
+
+    assert await refresher.refresh(GW_A) == KEY_A
+    assert [c.path for c in two_gateways.calls] == ["/v1/onboard"]
+
+    two_gateways.gateways[GW_A]["local_key"] = "KeyRotated0000000"
+    assert await refresher.refresh(GW_A, key_in_use=KEY_A) == "KeyRotated0000000"
+    assert two_gateways.calls[-1].path == "/v1/refresh"  # recovery stays light
+    assert api.device_list["bf01lampa"]["local_key"] == "KeyRotated0000000"
+    assert marked(api) == {"bf01lampa", "bf02plugA"}  # a refresh does not clear it
+
+
+async def test_withheld_specs_are_asked_for_again_at_the_normal_pace(two_gateways):
+    gw = two_gateways.gateways[GW_A]
+    withhold_specs(gw)
+    api = make_api(two_gateways, [GATEWAY_A])
+    await api.async_get_devices_list()
+
+    api._now.advance(60)
+    await api.async_get_devices_list()  # too soon: no extra calls
+    assert len(two_gateways.calls) == 1
+    api._now.advance(301)
+    await api.async_get_devices_list()  # still withheld
+    del gw["specs_unavailable"]
+    gw["children"] = [child("bf01lampa", "a4c1a001"), child("bf02plugA", "a4c1a002", "cz")]
+    api._now.advance(301)
+    await api.async_get_devices_list()
+
+    again = ["/v1/refresh", "/v1/onboard"]
+    assert [c.path for c in two_gateways.calls] == ["/v1/onboard", *again, *again]
+    assert marked(api) == set()
+    assert await api.async_get_device_functions("bf01lampa") == dps("switch_bf01lampa")
+    api._now.advance(301)
+    await api.async_get_devices_list()  # complete now: the light refresh again
+    assert two_gateways.calls[-1].path == "/v1/refresh"
+
+
+async def test_an_answer_cut_short_keeps_the_datapoints_already_known(two_gateways):
+    gw = two_gateways.gateways[GW_A]
+    full = {
+        "1": {"id": 1, "code": "switch_led", "values": "{}", "accessMode": "rw"},
+        "3": {"id": 3, "code": "bright_value"},
+    }
+    gw["children"][0]["dps_data"] = full
+    api = make_api(two_gateways)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    # One source left for the lamp (less about DP 1, a DP 2 not seen before,
+    # nothing about DP 3), none for the plug.
+    gw["children"][0]["dps_data"] = {"1": {"code": "switch_led"}, "2": {"code": "work_mode"}}
+    withhold_specs(gw, "bf02plugA")
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    assert api.device_list["bf01lampa"]["dps_data"] == {
+        "1": full["1"],
+        "2": {"code": "work_mode"},
+        "3": full["3"],
+    }
+    assert api.device_list["bf02plugA"]["dps_data"] == dps("switch_bf02plugA")
+    assert marked(api) == set()  # both have datapoints
+
+    # A complete answer replaces them, as before.
+    del gw["specs_unavailable"]
+    gw["children"][0]["dps_data"] = dps("switch_led")
+    gw["children"][1]["dps_data"] = dps("switch_1")
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert api.device_list["bf01lampa"]["dps_data"] == dps("switch_led")
+
+
+async def test_datapoints_of_another_product_are_not_carried_over(two_gateways):
+    gw = two_gateways.gateways[GW_A]
+    api = make_api(two_gateways)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    gw["children"][0]["product_id"] = "prodsomethingelse"
+    withhold_specs(gw)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    assert api.device_list["bf01lampa"]["dps_data"] == {}
+    assert marked(api) == {"bf01lampa"}
+
+
+async def test_a_rotated_key_arrives_while_the_full_onboard_fails(two_gateways, caplog):
+    caplog.set_level(logging.DEBUG, logger=relay_api.__name__)
+    gw = two_gateways.gateways[GW_A]
+    withhold_specs(gw)
+    api = make_api(two_gateways, [GATEWAY_A])
+    await api.async_get_devices_list()
+
+    gw["local_key"] = "KeyRotated0000000"
+    two_gateways.failing["/v1/onboard"] = (502, "upstream_error")
+    caplog.clear()
+    for _ in range(2):
+        api._now.advance(301)
+        assert await api.async_get_devices_list() == "upstream_error"
+        assert api.device_list["bf01lampa"]["local_key"] == "KeyRotated0000000"
+
+    assert [c.path for c in two_gateways.calls[1:]] == ["/v1/refresh", "/v1/onboard"] * 2
+    assert marked(api) == {"bf01lampa", "bf02plugA"}
+    # A failure that lasts is said once, not undone and repeated every round.
+    said = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert len(said) == 1 and "failed (upstream_error)" in said[0]
+
+    del two_gateways.failing["/v1/onboard"]
+    api._now.advance(301)
+    assert await api.async_get_devices_list() == "ok"
+    assert api.errors == {} and "works again" in caplog.text
+    assert_no_secrets(caplog.text)
+
+
+async def test_fresh_datapoint_values_beat_the_ones_held(two_gateways):
+    gw = two_gateways.gateways[GW_A]
+    api = make_api(two_gateways)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    # The lamp's product is answered in full and has changed; only the plug is
+    # withheld, so the whole gateway is flagged.
+    gw["children"][0]["dps_data"] = {"1": {"id": 1, "code": "switch_new", "values": "{}"}}
+    withhold_specs(gw, "bf02plugA")
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    assert api.device_list["bf01lampa"]["dps_data"] == {
+        # accessMode: the new answer has none, so the known one stays
+        "1": {"id": 1, "code": "switch_new", "values": "{}", "accessMode": "rw"}
+    }
+    assert api.device_list["bf02plugA"]["dps_data"] == dps("switch_bf02plugA")
+
+
+async def test_the_shadows_value_does_not_replace_a_known_integer(two_gateways):
+    """Without the specs an integer is typed "value", which loses its range."""
+    values = json.dumps({"type": "value", "min": 0, "max": 1000, "scale": 1, "step": 5})
+    spec = {"id": 3, "code": "bright_value", "values": values}
+    gw = two_gateways.gateways[GW_A]
+    gw["children"][0]["dps_data"] = {"3": dict(spec, type="Integer")}
+    api = make_api(two_gateways)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    withhold_specs(gw)
+    gw["children"][0]["dps_data"] = {"3": dict(spec, type="value")}
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    held = api.device_list["bf01lampa"]["dps_data"]
+    assert held["3"]["type"] == "Integer"
+    wanted = CLOUD_VALUE(1, "brightness", "max")
+    assert get_dp_values("3", held, wanted) == {
+        "type": "value",
+        "min": 0,
+        "max": 1000,
+        "scale": 0.1,
+        "step": 5,
+    }
+
+    # The other way round the specs' word still wins.
+    gw["children"][0]["dps_data"] = {"3": dict(spec, type="Enum")}
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert api.device_list["bf01lampa"]["dps_data"]["3"]["type"] == "Enum"

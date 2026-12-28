@@ -31,7 +31,7 @@ from .const import (
     CONF_RELAY_URL,
     DEFAULT_RELAY_URL,
 )
-from .core.relay_api import RelayCloudApi, RelayError
+from .core.relay_api import RelayCloudApi, RelayError, is_secure_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,10 +49,23 @@ USER_AGENT = f"WoowtechHome-LocalTuya/{_VERSION}"
 REFRESH_INTERVAL_OK = 300
 # After a failure, wait out what the failure means before asking again.
 REFRESH_BACKOFF = {
-    "verification_failed": 1800,  # the tag/account no longer match; asking again cannot help
+    # The tag/account no longer match, so asking again cannot help. This is the
+    # normal state once the tag is taken off the gateway name, as advised: the
+    # first wait, which then doubles up to UNCHANGED_BACKOFF_MAX.
+    "verification_failed": 1800,
     "locked": 900,  # the broker locks a gateway for 15 minutes
 }
 REFRESH_BACKOFF_DEFAULT = 60
+# The broker, or Tuya behind it, is failing. Every gateway of every home shares
+# one Tuya quota, so the wait doubles while this goes on.
+_FAILING_UPSTREAM = ("upstream_error", "verification_unavailable")
+UPSTREAM_BACKOFF_MAX = 3600
+# An answer with the key already in use means a new key is not the cure, as for a
+# sub-device that never answers: the next question waits twice as long each time.
+UNCHANGED_BACKOFF_MAX = 6 * 3600
+# A device that had been working may end that wait early, but only this often, so
+# that a flapping one cannot undo it.
+EARLY_REFRESH_INTERVAL = 3600
 
 # Broker error code -> config-flow error key (see strings.json). The three
 # verification factors share one answer on purpose: the broker never says which
@@ -110,9 +123,9 @@ def form_error(ex: Exception) -> str:
 def normalize_relay_url(url: str) -> str | None:
     """Return the broker URL without a trailing slash, or None if it is unusable."""
     url = (url or "").strip().rstrip("/")
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if not is_secure_url(url):
         return None
+    parts = urlsplit(url)
     if parts.query or parts.fragment:
         return None
     return url
@@ -193,18 +206,55 @@ class RelayKeyRefresher:
         self._interval = interval
         self._locks: dict[str, asyncio.Lock] = {}
         self._not_before: dict[str, float] = {}
+        # The longer wait after answers that changed nothing, and its history.
+        self._quiet_until: dict[str, float] = {}
+        self._unchanged: dict[str, int] = {}
+        self._upstream_failures: dict[str, int] = {}
+        self._refusals: dict[str, int] = {}
+        self._ended_early_at: dict[str, float] = {}
 
     def current_key(self, gateway_id: str) -> str | None:
         """The key the last refresh/onboarding returned, if any."""
         return (self.api.device_list.get(gateway_id) or {}).get(CONF_LOCAL_KEY)
 
-    async def refresh(self, gateway_id: str) -> str | None:
-        """Ask the broker for the gateway's current key; None if unavailable."""
+    def _doubled(self, times: int, limit: float) -> float:
+        return min(self._interval * 2 ** (times - 1), limit)
+
+    def _end_quiet_early(self, gateway_id: str) -> None:
+        """Cut the longer wait short: a connection that worked has now failed.
+
+        At most once per EARLY_REFRESH_INTERVAL. If that was used recently, the
+        wait is shortened to the end of the interval, so the news is not lost.
+        """
+        now = time.monotonic()
+        last = self._ended_early_at.get(gateway_id, float("-inf"))
+        at = max(now, last + EARLY_REFRESH_INTERVAL)
+        if at < self._quiet_until.get(gateway_id, 0):
+            self._ended_early_at[gateway_id] = at
+            self._quiet_until[gateway_id] = at
+
+    async def refresh(
+        self,
+        gateway_id: str,
+        key_in_use: str | None = None,
+        was_working: bool = False,
+    ) -> str | None:
+        """Ask the broker for the gateway's current key; None if unavailable.
+
+        `key_in_use` is the key that just failed. `was_working` says the device
+        had connected since it last asked, which makes this failure news.
+        """
         lock = self._locks.setdefault(gateway_id, asyncio.Lock())
         async with lock:
-            if time.monotonic() < self._not_before.get(gateway_id, 0):
+            if was_working:
+                self._end_quiet_early(gateway_id)
+            if time.monotonic() < max(
+                self._not_before.get(gateway_id, 0),
+                self._quiet_until.get(gateway_id, 0),
+            ):
                 return self.current_key(gateway_id)
             wait = self._interval
+            unchanged = False
             try:
                 await self.api.async_refresh_gateway(gateway_id)
                 if not self.current_key(gateway_id):
@@ -224,9 +274,27 @@ class RelayKeyRefresher:
                             record[CONF_RELAY_ACCOUNT],
                             record[CONF_RELAY_TAG],
                         )
+                unchanged = bool(key_in_use) and (
+                    self.current_key(gateway_id) == key_in_use
+                )
+                self._upstream_failures.pop(gateway_id, None)
+                self._refusals.pop(gateway_id, None)
+                if not unchanged:
+                    self._unchanged.pop(gateway_id, None)
+                    self._quiet_until.pop(gateway_id, None)
             except RelayError as ex:
                 code = getattr(ex, "code", None)
                 wait = REFRESH_BACKOFF.get(code, REFRESH_BACKOFF_DEFAULT)
+                if code in _FAILING_UPSTREAM:
+                    failures = self._upstream_failures.get(gateway_id, 0) + 1
+                    self._upstream_failures[gateway_id] = failures
+                    wait = self._doubled(failures, UPSTREAM_BACKOFF_MAX)
+                elif code == "verification_failed":
+                    # Saving a new tag reloads the entry, and with it this
+                    # object, so a working connection need not cut this short.
+                    refusals = self._refusals.get(gateway_id, 0) + 1
+                    self._refusals[gateway_id] = refusals
+                    wait = min(wait * 2 ** (refusals - 1), UNCHANGED_BACKOFF_MAX)
                 _LOGGER.warning(
                     "Could not refresh the key of gateway %s: %s", gateway_id[:6], code
                 )
@@ -238,6 +306,12 @@ class RelayKeyRefresher:
                     type(ex).__name__,
                 )
             self._not_before[gateway_id] = time.monotonic() + wait
+            if unchanged:
+                times = self._unchanged.get(gateway_id, 0) + 1
+                self._unchanged[gateway_id] = times
+                self._quiet_until[gateway_id] = time.monotonic() + self._doubled(
+                    times, UNCHANGED_BACKOFF_MAX
+                )
             return self.current_key(gateway_id)
 
 

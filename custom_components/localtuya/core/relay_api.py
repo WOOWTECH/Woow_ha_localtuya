@@ -19,15 +19,23 @@ Why the shapes below look the way they do:
 * The account, the tag and every local key are secrets. They are only ever
   put in the request body / `device_list`; never in an exception message or a
   log line (gateway ids are logged as a short hash).
+* A verified onboard still answers when the cloud withholds DP specs (quota,
+  plan, a passing fault) and says `specs_unavailable`. The keys are used, known
+  datapoints are kept, the children left without any are marked in
+  `device_list`, and every following sync refreshes the key first and then
+  asks for the full onboard again.
 """
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
@@ -61,6 +69,10 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 ONBOARD_PATH = "/v1/onboard"
 REFRESH_PATH = "/v1/refresh"
+
+# The broker's onboard flag, and the mark it leaves on a `device_list` child that
+# has no datapoints because of it (so nobody blames the device for that).
+SPECS_UNAVAILABLE = "specs_unavailable"
 
 ERR_BAD_REQUEST = "bad_request"
 ERR_VERIFICATION_FAILED = "verification_failed"
@@ -136,6 +148,25 @@ def _short_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
 
 
+def is_secure_url(url: str) -> bool:
+    """https, or http to this machine only (tests): the account, the tag and the
+    local key travel in these requests."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # pylint: disable=pointless-statement  (raises if malformed)
+    except ValueError:
+        return False
+    if not host or parts.scheme not in ("http", "https"):
+        return False
+    if parts.scheme == "https" or host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _is_transient(status: int) -> bool:
     """HTTP statuses worth one more try. 503 is excluded on purpose: from the
     broker it means 'verification unavailable' (fail closed), which a retry
@@ -166,12 +197,33 @@ class _GatewayState:
     # Children first seen in a /refresh: id + node_id only, no name or DP specs
     # until the next full onboard.
     incomplete: set[str] = field(default_factory=set)
+    # The last onboard answered without all the DP specs it should have had.
+    specs_unavailable: bool = False
 
 
 def _require_str(value) -> str:
     if not isinstance(value, str) or not value:
         raise RelayError(ERR_UPSTREAM)
     return value
+
+
+# A tag as installer-page/index.html makes it, written with its "#".
+_PAGE_TAG = r"\s*[#＃][A-Za-z0-9]{12}(?![A-Za-z0-9])"
+
+
+def _name_without_tag(name, tag: str):
+    """A gateway's name without the tags the installer put on it in the app.
+
+    The name travels on into device lists, messages, diagnostics and log lines
+    (the gateway connection logs its friendly name); a tag must not. That goes
+    for an earlier tag left in the name too, which the broker still accepts:
+    "#" and twelve letters or digits, as the installer page makes them.
+    """
+    if not isinstance(name, str):
+        return name
+    token = rf"\s*#?(?<![A-Za-z0-9]){re.escape(tag)}(?![A-Za-z0-9])"
+    name = re.sub(token, "", name)
+    return re.sub(_PAGE_TAG, "", name).strip()
 
 
 def _parse_gateway_core(gateway_id: str, payload: dict) -> tuple[dict, list[dict]]:
@@ -195,6 +247,29 @@ def _parse_gateway_core(gateway_id: str, payload: dict) -> tuple[dict, list[dict
         _require_str(row.get("id"))
         rows.append(row)
     return gateway, rows
+
+
+def _keep_known_datapoints(new: _GatewayState, old: _GatewayState) -> None:
+    """An answer cut short by the cloud must not take datapoints away.
+
+    What it does say wins; what is held fills in only what it leaves out.
+    """
+    for cid, child in new.children.items():
+        before = old.children.get(cid) or {}
+        if not before.get("dps_data"):
+            continue
+        if before.get("product_id") != child.get("product_id"):
+            continue
+        merged = dict(before["dps_data"])
+        for dp, fresh in child["dps_data"].items():
+            known = merged.get(dp)
+            both = isinstance(fresh, dict) and isinstance(known, dict)
+            merged[dp] = {**known, **fresh} if both else fresh
+            # Without the specs an integer is typed "value", which the entity
+            # setup does not read: it would lose min, max, step and scale.
+            if both and known.get("type") == "Integer" and fresh.get("type") == "value":
+                merged[dp]["type"] = "Integer"
+        child["dps_data"] = merged
 
 
 class RelayCloudApi:
@@ -308,6 +383,9 @@ class RelayCloudApi:
         url = self._base_url + path
         body = {k: gw[k] for k in ("gateway_id", "account", "tag")}
         ghash = _short_hash(gw["gateway_id"])
+        if not is_secure_url(url):
+            _LOGGER.warning("The key service address must start with https://")
+            raise RelayError(ERR_NETWORK)
         session = self._get_session()
 
         for attempt in (1, 2):
@@ -315,7 +393,12 @@ class RelayCloudApi:
             status = None
             try:
                 async with session.post(
-                    url, json=body, headers=self._headers, timeout=self._timeout
+                    url,
+                    json=body,
+                    headers=self._headers,
+                    timeout=self._timeout,
+                    # A redirect could repeat the request over plain http.
+                    allow_redirects=False,
                 ) as resp:
                     status = resp.status
                     if (resp.content_length or 0) > MAX_RESPONSE_BYTES:
@@ -355,7 +438,12 @@ class RelayCloudApi:
                     "The key broker address answered 403 without a JSON body; "
                     "something in front of it is blocking this client"
                 )
-            if attempt == 1 and _is_transient(status):
+            # The broker saying that Tuya failed it is an answer, not a blip:
+            # asking again at once only spends more of the shared quota.
+            answered = (
+                isinstance(payload, dict) and payload.get("error") == ERR_UPSTREAM
+            )
+            if attempt == 1 and _is_transient(status) and not answered:
                 await asyncio.sleep(RETRY_DELAY)
                 continue
             raise RelayError(code, status)
@@ -367,9 +455,21 @@ class RelayCloudApi:
     def _lock_for(self, gateway_id: str) -> asyncio.Lock:
         return self._locks.setdefault(gateway_id, asyncio.Lock())
 
-    def _store(self, gateway_id: str, state: _GatewayState) -> None:
+    def _store(
+        self, gateway_id: str, state: _GatewayState, *, clear_error: bool = True
+    ) -> None:
+        old = self._state.get(gateway_id)
+        if state.specs_unavailable:
+            if old is not None:
+                _keep_known_datapoints(state, old)
+            if old is None or not old.specs_unavailable:
+                _LOGGER.warning(
+                    "Key broker: gateway %s answered without all datapoint specs "
+                    "(cloud quota, plan or a passing fault); its keys are current",
+                    _short_hash(gateway_id),
+                )
         self._state[gateway_id] = state
-        if self._errors.pop(gateway_id, None) is not None:
+        if clear_error and self._errors.pop(gateway_id, None) is not None:
             _LOGGER.info("Key broker: gateway %s works again", _short_hash(gateway_id))
         self._rebuild()
 
@@ -388,12 +488,12 @@ class RelayCloudApi:
         self._errors[gateway_id] = code
 
     @staticmethod
-    def _state_from_onboard(gateway_id: str, payload: dict) -> _GatewayState:
+    def _state_from_onboard(gateway_id: str, payload: dict, tag: str) -> _GatewayState:
         gateway, rows = _parse_gateway_core(gateway_id, payload)
         key = gateway[CONF_LOCAL_KEY]
         gw_dev = {
             "id": gateway_id,
-            "name": gateway.get("name"),
+            "name": _name_without_tag(gateway.get("name"), tag) or gateway_id,
             CONF_LOCAL_KEY: key,
             "category": gateway.get("category"),
             "online": gateway.get("online"),
@@ -407,7 +507,11 @@ class RelayCloudApi:
             child[CONF_LOCAL_KEY] = key
             child[CONF_GATEWAY_ID] = gateway_id
             children[child["id"]] = child
-        return _GatewayState(gw_dev, children)
+        return _GatewayState(
+            gw_dev,
+            children,
+            specs_unavailable=payload.get(SPECS_UNAVAILABLE) is True,
+        )
 
     @staticmethod
     def _state_from_refresh(
@@ -440,7 +544,7 @@ class RelayCloudApi:
             child[CONF_LOCAL_KEY] = key
             child[CONF_GATEWAY_ID] = gateway_id
             children[cid] = child
-        return _GatewayState(gw_dev, children, incomplete)
+        return _GatewayState(gw_dev, children, incomplete, old.specs_unavailable)
 
     def _rebuild(self) -> None:
         """Merge every gateway's data into device_list (in place)."""
@@ -461,6 +565,8 @@ class RelayCloudApi:
                     )
                     continue
                 merged[cid] = dict(child)
+                if state.specs_unavailable and not child.get("dps_data"):
+                    merged[cid][SPECS_UNAVAILABLE] = True
         self.device_list.clear()
         self.device_list.update(merged)
         self.cached_device_list.clear()
@@ -478,14 +584,20 @@ class RelayCloudApi:
     # ------------------------------------------------------------------
     # Calls to the broker
     # ------------------------------------------------------------------
-    async def _call(self, path: str, gateway_id: str, creds: dict) -> None:
+    async def _call(
+        self, path: str, gateway_id: str, creds: dict, *, onboard_follows=False
+    ) -> None:
         """One broker call with the gateway's configured values; apply the answer.
+
+        `onboard_follows`: an onboard comes next if this answer leaves something
+        to fill in, and only that one says whether the gateway works again (or
+        a lasting onboard failure would be logged anew every round).
 
         Caller holds the gateway lock. Raises RelayError.
         """
         payload = await self._post(path, creds)
         if path == ONBOARD_PATH:
-            state = self._state_from_onboard(gateway_id, payload)
+            state = self._state_from_onboard(gateway_id, payload, creds["tag"])
         elif (old := self._state.get(gateway_id)) is not None:
             state = self._state_from_refresh(gateway_id, payload, old)
         else:
@@ -493,7 +605,10 @@ class RelayCloudApi:
             # merge a light answer into; the next sync onboards from scratch.
             return
         if self._current(gateway_id, creds):
-            self._store(gateway_id, state)
+            unfinished = bool(state.incomplete) or state.specs_unavailable
+            self._store(
+                gateway_id, state, clear_error=not (onboard_follows and unfinished)
+            )
 
     def _due(self, gateway_id: str, interval: int) -> bool:
         """Whether the background sync may ask the broker about this gateway now."""
@@ -524,7 +639,7 @@ class RelayCloudApi:
         async with self._lock_for(gid):
             try:
                 payload = await self._post(ONBOARD_PATH, creds)
-                state = self._state_from_onboard(gid, payload)
+                state = self._state_from_onboard(gid, payload, creds["tag"])
             except RelayError as ex:
                 if self._current(gid, creds):
                     # These ARE the configured values: that says something.
@@ -568,10 +683,16 @@ class RelayCloudApi:
                 if gateway_id not in self._state:
                     await self._call(ONBOARD_PATH, gateway_id, creds)
                 else:
-                    await self._call(REFRESH_PATH, gateway_id, creds)
-                    # New children come without names or DP specs: complete them.
+                    # The key first: an onboard may fail while this still works.
+                    await self._call(
+                        REFRESH_PATH, gateway_id, creds, onboard_follows=True
+                    )
+                    # New children come without names or DP specs, and specs the
+                    # cloud withheld are asked for again: complete them.
                     state = self._state.get(gateway_id)
-                    if state is not None and state.incomplete:
+                    if state is not None and (
+                        state.incomplete or state.specs_unavailable
+                    ):
                         await self._call(ONBOARD_PATH, gateway_id, creds)
             except RelayError as ex:
                 self._fail(gateway_id, creds, ex.code)
@@ -602,6 +723,10 @@ class RelayCloudApi:
         for gw_id in gateway_ids:
             if gw_id in self._errors:
                 return self._errors[gw_id]
+        return "ok"
+
+    async def async_get_devices_dps_query(self) -> str:
+        """Nothing to fetch: the DP specs came with the onboard answers."""
         return "ok"
 
     async def async_get_device_functions(self, device_id: str) -> dict[str, dict]:

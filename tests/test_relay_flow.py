@@ -5,7 +5,11 @@ integration's single seam); the LAN is stubbed at pytuya.connect. No network.
 """
 
 import asyncio
+import binascii
+import functools
 import json
+import string
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -24,6 +28,9 @@ from custom_components.localtuya.const import (
     PRODUCT_NAME,
 )
 from custom_components.localtuya.coordinator import HassLocalTuyaData
+from custom_components.localtuya.core import pytuya
+from custom_components.localtuya.core.pytuya.cipher import AESCipher
+from custom_components.localtuya.core.relay_api import RelayCloudApi
 from custom_components.localtuya.switch import LocalTuyaSwitch, DOMAIN as SWITCH
 
 HOST1 = "192.168.1.50"
@@ -31,6 +38,12 @@ HOST2 = "192.168.1.51"
 URL = "https://broker.example.test"
 C1, C2, C3 = "bf01bulb000000001", "bf02sw0000000002", "bf03sens00000003"
 LOCALTUYA_DIR = Path(config_flow.__file__).parent
+# The `lan` fixture replaces this; tests of what it skips put it back.
+_SETUP_DEVICES = config_flow.setup_localtuya_devices
+# The shared test harness replaces these once a test calls init(); a test that
+# talks over a real socket needs them back.
+_REAL_CREATE_TASK = asyncio.create_task
+_REAL_GET_RUNNING_LOOP = asyncio.get_running_loop
 
 
 # ----------------------------------------------------------------- fixtures
@@ -66,6 +79,7 @@ def lan(monkeypatch):
     iface.is_connected = True
     iface.version = 3.4
     iface.exchange = AsyncMock(return_value={"dps": {}})
+    iface.data_unvalid_seen = False
     state.iface = iface
 
     async def connect(host, dev_id, key, version, debug, *args, **kwargs):
@@ -100,6 +114,16 @@ def lan(monkeypatch):
     monkeypatch.setattr(config_flow, "verify_gateway_protocol", verify)
     monkeypatch.setattr(config_flow, "setup_localtuya_devices", setup_devices)
     monkeypatch.setattr(config_flow, "GATEWAY_CONNECT_RETRY_DELAY", 0)
+    return state
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time the key refresher reads; move `now` forward by hand."""
+    state = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(
+        relay_support, "time", SimpleNamespace(monotonic=lambda: state.now)
+    )
     return state
 
 
@@ -352,6 +376,61 @@ async def test_3_3_heartbeat_alone_does_not_prove_the_gateway_key(broker, lan, r
     assert flow._relay_data["gateways"] == []
 
 
+def _gateway_frame(seqno, cmd, payload):
+    body = struct.pack(">I", 0) + payload  # return code, then the payload
+    head = struct.pack(">4I", 0x000055AA, seqno, cmd, len(body) + 8)
+    crc = binascii.crc32(head + body) & 0xFFFFFFFF
+    return head + body + struct.pack(">2I", crc, 0x0000AA55)
+
+
+@pytest.mark.parametrize(
+    "gateway_key,error",
+    [(fake.KEY1, "gateway_no_status"), ("anothergatewaykey"[:16], "wrong_device_at_ip")],
+)
+async def test_a_3_3_gateway_that_answers_data_unvalid_has_its_own_error(
+    monkeypatch, gateway_key, error
+):
+    """A real 3.3 exchange on loopback: heartbeats are acknowledged and every
+    status request is answered "json obj data unvalid". It is refused either way;
+    only a reply our key can read gets the message that does not blame the IP."""
+    monkeypatch.setattr(asyncio, "create_task", _REAL_CREATE_TASK)
+    monkeypatch.setattr(asyncio, "get_running_loop", _REAL_GET_RUNNING_LOOP)
+    reply = AESCipher(gateway_key.encode()).encrypt(
+        b"json obj data unvalid", use_base64=False  # codespell:ignore
+    )
+
+    async def gateway(reader, writer):
+        try:
+            while True:
+                head = await reader.readexactly(16)
+                _, seqno, cmd, length = struct.unpack(">4I", head)
+                await reader.readexactly(length)
+                heartbeat = cmd == pytuya.CMDType.HEART_BEAT
+                writer.write(_gateway_frame(seqno, cmd, b"" if heartbeat else reply))
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(gateway, "127.0.0.1", 0)
+    connect_here = functools.partial(
+        pytuya.connect, port=server.sockets[0].getsockname()[1]
+    )
+    monkeypatch.setattr(config_flow.pytuya, "connect", connect_here)
+    announced = {fake.GW1: {"ip": "127.0.0.1", "gwId": fake.GW1, "version": "3.3"}}
+    try:
+        with pytest.raises(config_flow.GatewayProbeError) as refused:
+            await config_flow.probe_gateway(
+                {}, "127.0.0.1", fake.GW1, fake.KEY1, announced
+            )
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    assert refused.value.code == error
+
+
 async def test_a_live_connection_with_the_same_key_is_trusted_not_duplicated(broker, lan):
     """A hub allows few LAN clients: a second one could knock Home Assistant off."""
     live = SimpleNamespace(local_key=fake.KEY1, connected=True, _interface=SimpleNamespace(version=3.5))
@@ -420,6 +499,52 @@ async def test_when_no_sub_device_validates_the_gateway_is_not_stored(broker, la
     assert flow._relay_data["gateways"] == []
 
 
+async def test_a_gateway_held_by_a_cloud_key_entry_says_how_to_switch(
+    monkeypatch, broker, lan
+):
+    """Retrying cannot help here, so the advice must not be to press buttons."""
+    monkeypatch.setattr(config_flow, "setup_localtuya_devices", _SETUP_DEVICES)
+    hass = fake_hass()
+    legacy = SimpleNamespace(data={"devices": {C1: {}, C2: {}}})
+    hass.config_entries.async_entries.return_value = [legacy]
+    flow = setup_flow(hass)
+
+    res = await submit_gateway(flow, record())
+
+    assert res["errors"] == {"base": "children_in_other_entry"}
+    assert res["description_placeholders"]["skipped"] == "2"
+    assert flow._relay_data["gateways"] == []
+
+
+async def test_a_replacement_gateway_says_its_sub_devices_are_under_the_old_one(
+    monkeypatch, broker, lan
+):
+    monkeypatch.setattr(config_flow, "setup_localtuya_devices", _SETUP_DEVICES)
+    new_gateway, tag = "bf00gateway000000003", "Pp4Oo5Ii6Uu7"
+    broker.add_gateway(
+        new_gateway,
+        fake.ACCOUNT,
+        tag,
+        "replacementkey01",
+        "New hub",
+        [fake.child(C1, "a4c101")],
+    )
+    handler, hass = make_options(monkeypatch, relay_entry_data(), broker)
+    hass.config_entries.async_entries.return_value = [handler.config_entry]
+
+    res = await submit_gateway(
+        handler,
+        record(new_gateway, tag, HOST2),
+        step="add_relay_gateway",
+        result="relay_gateway_result",
+    )
+
+    assert res["errors"] == {"base": "children_under_other_gateway"}
+    hass.config_entries.async_update_entry.assert_not_called()
+    for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
+        assert res["errors"]["base"] in _json(LOCALTUYA_DIR / name)["options"]["error"]
+
+
 async def test_an_unexpected_crash_in_the_background_task_becomes_a_form_error(broker, lan, monkeypatch):
     monkeypatch.setattr(config_flow, "probe_gateway", AsyncMock(side_effect=RuntimeError("boom")))
     flow = setup_flow(fake_hass())
@@ -442,11 +567,11 @@ def relay_entry_data(devices=None):
     }
 
 
-def make_options(monkeypatch, data, broker=None, live=None):
+def make_options(monkeypatch, data, broker=None, live=None, api=None):
     hass = fake_hass()
     entry = SimpleNamespace(entry_id="e1", data=data, title=PRODUCT_NAME)
     gateways = relay_support.gateway_records(data.get("gateways", []))
-    api = fake.FakeRelayCloudApi(broker or fake.FakeBroker(), URL, gateways)
+    api = api or fake.FakeRelayCloudApi(broker or fake.FakeBroker(), URL, gateways)
     refresher = relay_support.RelayKeyRefresher(api)
     hass.data[DOMAIN]["e1"] = HassLocalTuyaData(api, live if live is not None else {}, refresher)
     handler = config_flow.LocalTuyaOptionsFlowHandler(entry)
@@ -460,6 +585,44 @@ async def test_relay_entry_menu_has_no_cloud_credentials_item(monkeypatch, broke
     handler, _ = make_options(monkeypatch, relay_entry_data(), broker)
     menu = await handler.async_step_init()
     assert menu["menu_options"] == ["add_device", "add_relay_gateway", "edit_device"]
+
+
+async def test_mass_configure_adds_devices_with_the_real_client(monkeypatch, broker):
+    """"Add new device" with mass configure on RelayCloudApi itself: only its
+    HTTP request and the LAN socket are replaced."""
+
+    async def post(self, path, gw):
+        known = broker.check(path, gw["gateway_id"], gw["account"], gw["tag"])
+        gateway = {"id": gw["gateway_id"], "local_key": known["key"], "online": True}
+        return {"ok": True, "gateway": gateway, "children": known["children"]}
+
+    async def connect(*args, **kwargs):
+        interface = Mock(close=AsyncMock())
+        interface.detect_available_dps = AsyncMock(return_value={"1": False})
+        return interface
+
+    monkeypatch.setattr(RelayCloudApi, "_post", post)
+    monkeypatch.setattr(config_flow.pytuya, "connect", connect)
+    api = RelayCloudApi(Mock(), URL, [record()])
+    await api.async_onboard_gateway(fake.GW1, fake.ACCOUNT, fake.TAG1)
+    handler, hass = make_options(monkeypatch, relay_entry_data(devices={}), api=api)
+    hass.config_entries.async_entries.return_value = [handler.config_entry]
+    on_lan = {"ip": HOST1, "gwId": fake.GW1, "version": "3.4"}
+    hass.data[DOMAIN][DATA_DISCOVERY] = SimpleNamespace(devices={fake.GW1: on_lan})
+
+    form = await handler.async_step_add_device()
+    assert "mass_configure" in {str(key) for key in form["data_schema"].schema}
+
+    result = await handler.async_step_add_device(
+        {"selected_device": C1, "mass_configure": True}
+    )
+
+    assert result["step_id"] == "confirm"
+    await handler.async_step_confirm({})
+    saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]
+    assert saved["devices"][C1]["node_id"] == "a4c101"
+    assert saved["devices"][C1]["local_key"] == fake.KEY1
+    assert saved["devices"][C1]["entities"]
 
 
 async def test_legacy_entry_menu_is_unchanged(monkeypatch):
@@ -674,6 +837,132 @@ async def test_refresh_falls_back_to_a_full_onboard_when_nothing_is_known_yet(br
     assert broker.calls == [("onboard", fake.GW1, fake.ACCOUNT, fake.TAG1)]
 
 
+# ----------------------------------------------- sparing the shared key service
+NEW_KEY = "newgatewaykey001"
+
+
+def relay_refresher(broker):
+    api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records([record()]))
+    return relay_support.RelayKeyRefresher(api)
+
+
+async def retry_every_minute(refresher, clock, minutes, **kwargs):
+    """What a sub-device that keeps failing does: reconnect, ask for the key."""
+    for _ in range(minutes):
+        await refresher.refresh(fake.GW1, fake.KEY1, **kwargs)
+        clock.now += 60
+
+
+async def test_a_child_that_never_answers_costs_less_and_less(broker, clock):
+    refresher = relay_refresher(broker)
+
+    await retry_every_minute(refresher, clock, 24 * 60)
+    first_day = len(broker.calls)
+    await retry_every_minute(refresher, clock, 24 * 60)
+
+    assert first_day == 10  # one every five minutes would be 288
+    assert len(broker.calls) - first_day <= 5  # then one every six hours
+
+
+async def test_a_flapping_child_cannot_undo_the_longer_wait(broker, clock):
+    refresher = relay_refresher(broker)
+
+    await retry_every_minute(refresher, clock, 24 * 60, was_working=True)
+
+    assert len(broker.calls) <= 24 + 10  # at most one early question an hour
+
+
+async def test_a_failing_upstream_is_asked_less_and_less(broker, clock):
+    broker.fail_with = "upstream_error"
+    refresher = relay_refresher(broker)
+
+    await retry_every_minute(refresher, clock, 24 * 60, was_working=True)
+
+    assert len(broker.calls) <= 28  # hourly in the end, whatever the devices say
+    broker.fail_with = None
+    clock.now += relay_support.UPSTREAM_BACKOFF_MAX
+    assert await refresher.refresh(fake.GW1, fake.KEY1) == fake.KEY1
+
+
+async def test_a_removed_tag_is_asked_about_less_and_less(broker, clock):
+    """Taking the tag off the name after setup is the advice, so this is normal."""
+    broker.fail_with = "verification_failed"
+    refresher = relay_refresher(broker)
+
+    await retry_every_minute(refresher, clock, 24 * 60, was_working=True)
+    first_day = len(broker.calls)
+    await retry_every_minute(refresher, clock, 24 * 60, was_working=True)
+
+    assert first_day == 7  # one every half hour would be 48
+    assert len(broker.calls) - first_day == 4  # then one every six hours
+
+
+async def test_an_accepted_tag_starts_the_wait_over(broker, clock):
+    broker.fail_with = "verification_failed"
+    refresher = relay_refresher(broker)
+    await retry_every_minute(refresher, clock, 24 * 60)
+    broker.fail_with = None
+    clock.now += relay_support.UNCHANGED_BACKOFF_MAX
+    assert await refresher.refresh(fake.GW1) == fake.KEY1
+
+    broker.fail_with = "verification_failed"
+    clock.now += relay_support.REFRESH_INTERVAL_OK
+    await refresher.refresh(fake.GW1)
+    calls = len(broker.calls)
+    clock.now += relay_support.REFRESH_BACKOFF["verification_failed"]
+    await refresher.refresh(fake.GW1)
+
+    assert len(broker.calls) == calls + 1  # half an hour again, not six hours
+
+
+async def test_a_rotated_key_reaches_a_device_that_had_been_working(broker, clock):
+    """The long wait caused by one dead child must not delay a re-paired gateway."""
+    hass, entry, api, devices = await relay_devices(broker)
+    for _ in range(3 * 60):  # C1 never answers; the key is not the reason
+        await devices[C1]._update_local_key()
+        clock.now += 60
+    calls = len(broker.calls)
+    broker.rotate_key(fake.GW1, NEW_KEY)
+
+    await devices[C1]._update_local_key()
+    assert len(broker.calls) == calls  # still waiting: C1 says nothing new
+
+    devices[C2]._connected_since_key_refresh = True  # it worked until just now
+    await devices[C2]._update_local_key()
+
+    assert entry.data["devices"][C1]["local_key"] == NEW_KEY
+    assert entry.data["devices"][C2]["local_key"] == NEW_KEY
+    assert not devices[C2]._connected_since_key_refresh  # news only once
+
+
+async def test_a_rotation_right_after_an_early_question_waits_at_most_an_hour(broker, clock):
+    """The news must not be lost because the early question was already used."""
+    refresher = relay_refresher(broker)
+    await retry_every_minute(refresher, clock, 24 * 60)  # the wait is now hours long
+    await refresher.refresh(fake.GW1, fake.KEY1, was_working=True)  # the early question
+    clock.now += 600
+    broker.rotate_key(fake.GW1, NEW_KEY)
+    assert await refresher.refresh(fake.GW1, fake.KEY1, was_working=True) == fake.KEY1
+
+    clock.now += relay_support.EARLY_REFRESH_INTERVAL
+    # The device has not connected since, so it cannot say again that it was working.
+    assert await refresher.refresh(fake.GW1, fake.KEY1) == NEW_KEY
+
+
+async def test_a_rotated_key_resets_the_wait(broker, clock):
+    refresher = relay_refresher(broker)
+    await retry_every_minute(refresher, clock, 3 * 60)
+    broker.rotate_key(fake.GW1, NEW_KEY)
+    clock.now += relay_support.UNCHANGED_BACKOFF_MAX
+
+    assert await refresher.refresh(fake.GW1, fake.KEY1) == NEW_KEY
+
+    calls = len(broker.calls)
+    clock.now += relay_support.REFRESH_INTERVAL_OK  # only the usual floor is left
+    await refresher.refresh(fake.GW1, NEW_KEY)
+    assert len(broker.calls) == calls + 1
+
+
 # ----------------------------------------------------------------- entry setup
 def setup_hass_and_entry(data):
     hass = SimpleNamespace(
@@ -878,9 +1167,24 @@ def test_merge_relay_gateway_leaves_its_input_alone():
 
 def test_normalize_relay_url():
     assert relay_support.normalize_relay_url(" https://a.example/ ") == "https://a.example"
-    assert relay_support.normalize_relay_url("http://10.0.0.5:8787") == "http://10.0.0.5:8787"
-    for bad in ("", "a.example", "ftp://a.example", "https://", "https://a.example/?k=v"):
-        assert relay_support.normalize_relay_url(bad) is None
+    # Plain http only to this machine, for tests.
+    for loopback in ("http://127.0.0.1:8787", "http://localhost:8787", "http://[::1]:8787"):
+        assert relay_support.normalize_relay_url(loopback) == loopback
+    for bad in (
+        "",
+        "a.example",
+        "ftp://a.example",
+        "https://",
+        "https://a.example/?k=v",
+        "https://a.example:port",
+        "https://[::1",
+        "http://a.example",
+        "http://10.0.0.5:8787",
+        "http://127.0.0.1.a.example",
+        "http://localhost.a.example",
+        "http://127.0.0.1@a.example",
+    ):
+        assert relay_support.normalize_relay_url(bad) is None, bad
 
 
 def _json(path):
@@ -893,7 +1197,10 @@ FLOW_ERRORS = set(relay_support._FORM_ERRORS.values()) | {
     "invalid_relay_url",
     "gateway_unreachable",
     "wrong_device_at_ip",
+    "gateway_no_status",
+    "children_in_other_entry",
     "no_devices_added",
+    "no_devices_added_specs",
     "no_sub_devices",
 }
 
@@ -926,12 +1233,34 @@ def test_traditional_chinese_strings_use_the_agreed_wording():
         assert any("一" <= ch <= "鿿" for ch in json.dumps(zh["config"]["step"][step], ensure_ascii=False))
 
 
+def _flat(node, key=""):
+    if not isinstance(node, dict):
+        return {key: node}
+    return {k: v for name, value in node.items() for k, v in _flat(value, f"{key}.{name}").items()}
+
+
+def test_traditional_chinese_has_every_english_string_with_the_same_placeholders():
+    en = _flat(_json(LOCALTUYA_DIR / "translations/en.json"))
+    zh = _flat(_json(LOCALTUYA_DIR / "translations/zh-Hant.json"))
+    assert sorted(set(en) - set(zh)) == []
+    # Home Assistant drops a translated string whose placeholders differ from the English ones.
+    fields = lambda text: {part[1] for part in string.Formatter().parse(text) if part[1] is not None}
+    assert [k for k in en if fields(en[k]) != fields(zh[k])] == []
+
+
 def test_new_user_facing_english_avoids_the_word_tuya():
     en = _json(LOCALTUYA_DIR / "translations/en.json")
     new = [en["config"]["step"][s] for s in ("user", "gateway", "gateway_added")]
     new += [en["options"]["step"][s] for s in ("add_relay_gateway", "relay_gateway_confirm")]
     new += [en["config"]["error"][k] for k in FLOW_ERRORS if k in en["config"]["error"] and k not in ("unknown",)]
     assert "Tuya" not in json.dumps(new, ensure_ascii=False)
+
+
+def test_the_zh_hant_confirm_step_does_not_name_a_button_that_is_not_there():
+    """It said to press 「提交」; Home Assistant's own button reads differently."""
+    zh = _json(LOCALTUYA_DIR / "translations/zh-Hant.json")
+    text = zh["options"]["step"]["relay_gateway_confirm"]["description"]
+    assert "提交" not in text and text.endswith("按下方按鈕儲存。")
 
 
 def test_every_translation_file_parses_and_keeps_its_legacy_form():
@@ -941,3 +1270,271 @@ def test_every_translation_file_parses_and_keeps_its_legacy_form():
         if path.name not in ("en.json", "zh-Hant.json"):
             # The translated legacy form moved to its new step id; the new first step falls back to English.
             assert "user" not in steps and "legacy_cloud" in steps, path.name
+
+
+# ------------------------------------ a re-paired 3.3 gateway that fails quietly
+_CREATE_TASK = asyncio.create_task  # init() replaces it for the whole session
+
+STALE_REPLIES = {
+    "silent": [],  # not even a heartbeat
+    "unvalid": [b"", b"json obj data unvalid"],  # beats fine, says so in the clear
+    "garbled": [b"", b"\x8f" * 32],  # beats fine, answers under its new key
+}
+
+
+def lan_protocol(version=3.3):
+    return pytuya.TuyaProtocol(C1, fake.KEY1, version, False, pytuya.EmptyListener())
+
+
+def receive(protocol, *payloads):
+    for payload in payloads:
+        protocol.data_received(b"")  # the bytes themselves are parsed below
+        if payload:
+            protocol._decode_payload(payload)
+
+
+@pytest.mark.parametrize("style", STALE_REPLIES)
+async def test_a_connection_with_nothing_readable_puts_the_key_in_doubt(style):
+    protocol = lan_protocol()
+    if STALE_REPLIES[style]:
+        receive(protocol, *STALE_REPLIES[style])
+    assert protocol.key_in_doubt is True
+
+
+async def test_one_readable_payload_proves_the_key():
+    protocol = lan_protocol()
+    cipher = AESCipher(fake.KEY1.encode())
+    receive(protocol, b"json obj data unvalid", cipher.encrypt(b'{"dps":{"1":true},"cid":"a4c101"}', False))
+    assert protocol.key_in_doubt is False
+
+
+async def test_a_gateway_that_only_acks_heartbeats_so_far_is_not_in_doubt():
+    """A sleeping child at the handshake says nothing about the key."""
+    protocol = lan_protocol()
+    receive(protocol, b"")
+    assert protocol.key_in_doubt is False
+
+
+@pytest.mark.parametrize("version", [3.4, 3.5])
+async def test_the_session_handshake_already_proves_newer_keys(version):
+    assert lan_protocol(version).key_in_doubt is False
+
+
+def quiet_interface(*, heard, in_doubt):
+    iface = Mock()
+    iface.version = 3.3
+    iface.is_connected = True
+    iface.heard = heard
+    iface.key_in_doubt = in_doubt
+    iface.close = AsyncMock()
+    iface.gateway_beat = AsyncMock()
+    iface.status = AsyncMock(return_value={})
+    return iface
+
+
+async def hub_of(broker, monkeypatch, **kwargs):
+    hass, entry, api, devices = await relay_devices(broker)
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    gateway = coordinator.TuyaDevice(hass, entry, {**SUB1, "protocol_version": "3.3"}, True)
+    gateway._interface = quiet_interface(**kwargs)
+    return entry, api, gateway
+
+
+async def test_a_quietly_repaired_gateway_gets_its_new_key(broker, monkeypatch, caplog):
+    """Every query is answered with something unreadable, so nothing else fails."""
+    entry, api, gateway = await hub_of(broker, monkeypatch, heard=True, in_doubt=True)
+    broker.rotate_key(fake.GW1, "newgatewaykey001")
+
+    await gateway._connect_subdevices()  # a round with nobody left to ask
+    assert gateway._task_key_check is None
+    gateway.sub_devices = {"a4c101": Mock(async_connect=AsyncMock(), close=AsyncMock())}
+    await gateway._connect_subdevices()
+    await asyncio.sleep(0.05)
+
+    assert entry.data["devices"][C1]["local_key"] == "newgatewaykey001"
+    assert entry.data["devices"][C2]["local_key"] == "newgatewaykey001"
+    assert "paired again" in caplog.text
+    await gateway.close()
+    assert gateway._task_key_check.done()
+
+
+async def test_the_key_is_asked_again_while_the_doubt_lasts(broker, monkeypatch, clock):
+    """Tuya may be out of quota at first; the connection itself never fails."""
+    entry, api, gateway = await hub_of(broker, monkeypatch, heard=True, in_doubt=True)
+    broker.rotate_key(fake.GW1, "newgatewaykey001")
+    broker.fail_with = "upstream_error"
+    real_sleep = asyncio.sleep
+
+    async def later(delay):
+        clock.now += delay
+        broker.fail_with = None
+        await real_sleep(0)
+        gateway._interface.key_in_doubt = len(broker.calls) < 2
+
+    monkeypatch.setattr(coordinator.asyncio, "sleep", later)
+
+    await asyncio.wait_for(gateway._check_hub_key(gateway._interface), 1)
+
+    assert len(broker.calls) == 2
+    assert entry.data["devices"][C1]["local_key"] == "newgatewaykey001"
+
+
+@pytest.mark.parametrize("heard, asks", [(False, 1), (True, 0)])
+async def test_only_a_gateway_that_sent_nothing_is_checked_at_the_handshake(
+    broker, monkeypatch, heard, asks
+):
+    entry, api, gateway = await hub_of(broker, monkeypatch, heard=heard, in_doubt=not heard)
+    iface = gateway._interface
+    gateway._interface = None
+    iface.status = AsyncMock(side_effect=TimeoutError("no reply"))
+    monkeypatch.setattr(coordinator, "pytuya_connect", AsyncMock(return_value=iface))
+
+    await gateway._make_connection()
+    await asyncio.sleep(0.05)
+
+    assert gateway.connected
+    assert len(api.refresh_calls) == asks
+    # Silence is not a working connection, so it may not cut the longer wait short.
+    assert gateway._connected_since_key_refresh is (heard is True)
+    await gateway.close()
+
+
+async def test_a_legacy_entry_does_not_watch_the_gateway_key(broker, monkeypatch):
+    hass, entry, api, devices = await relay_devices(
+        broker, relay=False, extra_data={"cloud_mode": None}
+    )
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    gateway = coordinator.TuyaDevice(hass, entry, SUB1, True)
+    gateway._start_key_check(quiet_interface(heard=False, in_doubt=True))
+    assert gateway._task_key_check is None
+
+
+# ------------------------------------ the cloud withholds DP specs (quota, plan)
+# RelayCloudApi itself and the real per-device validation; only the HTTP request
+# and the LAN socket are replaced.
+CLOUD_REASON = config_flow.ONBOARDING_FAILURES["specs_unavailable"]
+
+
+def real_client(monkeypatch, broker, lan, *, empty=(), flagged=True, detected=None):
+    """A broker answer with no datapoints for `empty`, flagged or not; on the
+    LAN every sub-device reports `detected` (nothing by default)."""
+
+    async def post(self, path, gw):
+        known = broker.check(path, gw["gateway_id"], gw["account"], gw["tag"])
+        children = [dict(c, dps_data={}) if c["id"] in empty else c for c in known["children"]]
+        gateway = {"id": gw["gateway_id"], "local_key": known["key"], "online": True}
+        answer = {"ok": True, "gateway": gateway, "children": children}
+        return dict(answer, specs_unavailable=True) if flagged else answer
+
+    monkeypatch.setattr(RelayCloudApi, "_post", post)
+    monkeypatch.setattr(
+        relay_support,
+        "create_relay_api",
+        lambda hass, url, gateways=None: RelayCloudApi(Mock(), url, gateways),
+    )
+    monkeypatch.setattr(config_flow, "setup_localtuya_devices", _SETUP_DEVICES)
+    monkeypatch.setattr(config_flow, "nudge_subdevice_dps", AsyncMock(return_value={}))
+    lan.iface.detect_available_dps = AsyncMock(return_value=detected or {})
+
+
+def empty_hass():
+    hass = fake_hass()
+    hass.config_entries.async_entries.return_value = []
+    return hass
+
+
+@pytest.mark.parametrize("detected", [None, {"1": False}], ids=["asleep", "answers"])
+async def test_no_datapoints_from_the_cloud_is_not_blamed_on_the_sensor(
+    monkeypatch, broker, lan, detected
+):
+    real_client(monkeypatch, broker, lan, empty=(C3,), detected=detected)
+    flow = setup_flow(empty_hass())
+
+    res = await submit_gateway(flow, record(fake.GW2, fake.TAG2, HOST2))
+
+    assert res["errors"] == {"base": "no_devices_added_specs"}
+    details = res["description_placeholders"]["details"]
+    assert CLOUD_REASON in details and "wake" not in details
+    assert flow._relay_data["gateways"] == []
+    for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
+        config = _json(LOCALTUYA_DIR / name)["config"]
+        text = config["error"][res["errors"]["base"]]
+        # The list is in the step's description; the error box is plain text.
+        assert "{details}" not in text
+        assert "{details}" in config["step"]["gateway"]["description"]
+        assert "喚醒" not in text and "Press a button" not in text
+
+
+@pytest.mark.parametrize(
+    "detected, reason",
+    [(None, "empty_dps"), ({"1": False}, "no_entity_mapping")],
+    ids=["asleep", "answers"],
+)
+async def test_without_the_flag_the_devices_reasons_are_unchanged(
+    monkeypatch, broker, lan, detected, reason
+):
+    real_client(monkeypatch, broker, lan, empty=(C3,), flagged=False, detected=detected)
+    flow = setup_flow(empty_hass())
+
+    res = await submit_gateway(flow, record(fake.GW2, fake.TAG2, HOST2))
+
+    assert res["errors"] == {"base": "no_devices_added"}
+    details = res["description_placeholders"]["details"]
+    assert config_flow.ONBOARDING_FAILURES[reason] in details and CLOUD_REASON not in details
+
+
+async def test_devices_whose_specs_did_arrive_are_added_the_others_say_why(
+    monkeypatch, broker, lan
+):
+    real_client(monkeypatch, broker, lan, empty=(C2,), detected={"1": False})
+    flow = setup_flow(empty_hass())
+
+    res = await submit_gateway(flow, record())
+
+    assert res["step_id"] == "gateway_added"
+    assert set(flow._relay_data["devices"]) == {C1}
+    assert f"Switch: {CLOUD_REASON}" in res["description_placeholders"]["details"]
+
+
+async def test_adding_one_device_by_hand_says_why_it_has_no_datapoints(
+    monkeypatch, broker, lan
+):
+    real_client(monkeypatch, broker, lan, empty=(C1,))
+    api = RelayCloudApi(Mock(), URL, [record()])
+    await api.async_onboard_gateway(fake.GW1, fake.ACCOUNT, fake.TAG1)
+    handler, hass = make_options(monkeypatch, relay_entry_data(devices={}), api=api)
+    hass.config_entries.async_entries.return_value = [handler.config_entry]
+    on_lan = {"ip": HOST1, "gwId": fake.GW1, "version": "3.4"}
+    hass.data[DOMAIN][DATA_DISCOVERY] = SimpleNamespace(devices={fake.GW1: on_lan})
+
+    async def submit(dev_id, node_id):
+        await handler.async_step_add_device()
+        form = await handler.async_step_add_device(
+            {"selected_device": dev_id, "mass_configure": False}
+        )
+        assert form["step_id"] == "configure_device"
+        return await handler.async_step_configure_device(
+            {
+                "friendly_name": "Child",
+                "host": HOST1,
+                "device_id": dev_id,
+                "local_key": fake.KEY1,
+                "protocol_version": "3.4",
+                "enable_debug": False,
+                "node_id": node_id,
+            }
+        )
+
+    res = await submit(C1, "a4c101")
+    assert res["errors"] == {"base": "specs_unavailable"}
+    res = await submit(C2, "a4c102")  # its specs did arrive: the device's own matter
+    assert res["errors"] == {"base": "empty_dps"}
+    for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
+        assert "specs_unavailable" in _json(LOCALTUYA_DIR / name)["options"]["error"]
+
+    # A device that answers gets further; auto configure then has no codes to go by.
+    lan.iface.detect_available_dps = AsyncMock(return_value={"1": False})
+    res = await submit(C1, "a4c101")
+    assert res["step_id"] == "device_setup_method_no_specs"
+    res = await handler.async_step_auto_configure_device()
+    assert res["description_placeholders"]["err_msg"] == CLOUD_REASON.rstrip(".")

@@ -25,6 +25,7 @@ from homeassistant import exceptions
 from homeassistant.core import callback, HomeAssistant
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.data_entry_flow import section
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
@@ -49,6 +50,7 @@ from .coordinator import HassLocalTuyaData
 from .core import pytuya
 from .core.pytuya import TIMEOUT_CONNECT
 from .core.cloud_api import TUYA_ENDPOINTS, TuyaCloudApi
+from .core.relay_api import SPECS_UNAVAILABLE
 from .core.helpers import (
     templates,
     get_gateway_by_deviceid,
@@ -235,6 +237,43 @@ DOC_URLS = {
     "device_classes_url": "https://www.home-assistant.io/integrations/homeassistant/#device-class",
     "state_classes_url": "https://developers.home-assistant.io/docs/core/entity/sensor/#available-state-classes",
 }
+
+
+async def flow_texts(hass: HomeAssistant) -> dict[str, str]:
+    """Translations of the words this module puts inside a form itself.
+
+    Step titles and descriptions are translated by the frontend in the user's
+    language. Text that only Python can compose (a list of failed devices, a
+    fragment of a sentence, a selector label) is looked up here, in the Home
+    Assistant system language. Missing entries keep the English of the caller.
+    """
+    prefix, suffix = f"component.{DOMAIN}.exceptions.", ".message"
+    try:
+        found = await async_get_translations(
+            hass, hass.config.language, "exceptions", {DOMAIN}
+        )
+    except Exception as ex:  # pylint: disable=broad-except
+        _LOGGER.debug("No translations: %s", type(ex).__name__)
+        return {}
+    return {
+        key[len(prefix) : -len(suffix)]: value
+        for key, value in found.items()
+        if key.startswith(prefix) and key.endswith(suffix)
+    }
+
+
+def failure_lines(fails: dict, texts: dict | None = None) -> list[str]:
+    """One line per sub-device that could not be added, with its reason."""
+    return [
+        f"{f['name']}: "
+        f"{(texts or {}).get('reason_' + f.get('reason_code', ''), f['reason'])}"
+        for f in fails.values()
+    ]
+
+
+def code_block(lines: list[str]) -> str:
+    """A list for a form description; nothing at all for an empty one."""
+    return ("\n```\n" + "\n".join(lines) + "\n```") if lines else ""
 
 
 class RelayGatewayMixin:
@@ -427,20 +466,21 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
         if result is None or "error" in result:
             return self._relay_failure_form("gateway", result, record)
 
+        texts = await flow_texts(self.hass)
         gw_id = record[CONF_GATEWAY_ID]
         known = {g[CONF_GATEWAY_ID] for g in self._relay_data[CONF_GATEWAYS]}
         if not result["devices"] and gw_id not in known:
             return self._relay_gateway_form(
                 "gateway",
                 record,
-                {"base": "no_devices_added"},
-                relay_summary_placeholders(result),
+                {"base": nothing_added_error(result)},
+                relay_summary_placeholders(result, texts),
             )
 
         self._relay_data = relay_support.merge_relay_gateway(
             self._relay_data, record, result
         )
-        self._relay_summary = relay_summary_placeholders(result)
+        self._relay_summary = relay_summary_placeholders(result, texts)
         return await self.async_step_gateway_added()
 
     async def async_step_gateway_added(self, user_input=None):
@@ -634,8 +674,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     devices_sucessed, devices_fails = "", ""
                     for sucess_dev in devices.values():
                         devices_sucessed += f"\n{sucess_dev[CONF_FRIENDLY_NAME]}"
-                    for fail_dev in fails.values():
-                        devices_fails += f"\n{fail_dev['name']}: {fail_dev['reason']}"
+                    texts = await flow_texts(self.hass)
+                    for line in failure_lines(fails, texts):
+                        devices_fails += f"\n{line}"
 
                     msg = f"Succeeded devices: ``{len(devices)}``\n ```{devices_sucessed}\n```"
                     if fails:
@@ -647,6 +688,19 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                         confirm_callback=lambda: self._update_entry(
                             devices, CONF_DEVICES
                         ),
+                    )
+                if fails:
+                    # Nothing to add: still say why, device by device.
+                    texts = await flow_texts(self.hass)
+                    self._confirm_callback = lambda: self.async_create_entry(
+                        title="", data={}
+                    )
+                    return self.async_show_form(
+                        step_id="confirm_none_added",
+                        description_placeholders={
+                            "failed": str(len(fails)),
+                            "failed_list": code_block(failure_lines(fails, texts)),
+                        },
                     )
 
             return await self.async_step_configure_device()
@@ -784,22 +838,24 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         if result is None or "error" in result:
             return self._relay_failure_form("add_relay_gateway", result, record)
 
+        texts = await flow_texts(self.hass)
         known = {
             g[CONF_GATEWAY_ID] for g in self.config_entry.data.get(CONF_GATEWAYS, [])
         }
         if not result["devices"] and record[CONF_GATEWAY_ID] not in known:
+            own = self.config_entry.data.get(CONF_DEVICES)
             return self._relay_gateway_form(
                 "add_relay_gateway",
                 record,
-                {"base": "no_devices_added"},
-                relay_summary_placeholders(result),
+                {"base": nothing_added_error(result, own)},
+                relay_summary_placeholders(result, texts),
             )
 
         # Applied on confirm: nothing is written (and the entry is not reloaded) before.
         self._relay_pending = (record, result)
         return self.async_show_form(
             step_id="relay_gateway_confirm",
-            description_placeholders=relay_summary_placeholders(result),
+            description_placeholders=relay_summary_placeholders(result, texts),
         )
 
     async def async_step_relay_gateway_confirm(self, user_input=None):
@@ -899,10 +955,19 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             "pick_entity_type",
             "choose_template",
         ]
+        step_id = "device_setup_method"
+        device = self.cloud_data.device_list.get(self.selected_device) or {}
+        if device.get(SPECS_UNAVAILABLE):
+            # Say it now: only the datapoint numbers from the LAN are known.
+            step_id = "device_setup_method_no_specs"
         return self.async_show_menu(
-            step_id="device_setup_method",
+            step_id=step_id,
             menu_options=DEVICE_SETUP_METHOD,
         )
+
+    async def async_step_device_setup_method_no_specs(self, user_input=None):
+        """The same menu with the cloud's reason. (A method per step id.)"""
+        return await self.async_step_device_setup_method(user_input)
 
     async def async_step_configure_device(self, user_input=None):
         """Handle input of basic info."""
@@ -1002,7 +1067,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
             except EmptyDpsList:
-                errors["base"] = "empty_dps"
+                withheld = (cloud_devs.get(self.selected_device) or {}).get(
+                    SPECS_UNAVAILABLE
+                )
+                errors["base"] = SPECS_UNAVAILABLE if withheld else "empty_dps"
             except (OSError, ValueError, pytuya.parser.DecodeError) as ex:
                 _LOGGER.debug("Unexpected exception: %s", ex)
                 placeholders["ex"] = str(ex)
@@ -1112,6 +1180,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             err_msg = f"This feature requires cloud API setup for now"
         elif not device_data:
             err_msg = f"Couldn't find your device in the cloud account you using"
+        elif device_data.get(SPECS_UNAVAILABLE):
+            texts = await flow_texts(self.hass)
+            err_msg = texts.get(
+                f"reason_{SPECS_UNAVAILABLE}", ONBOARDING_FAILURES[SPECS_UNAVAILABLE]
+            )
+            err_msg = err_msg.rstrip(".。")  # the step's text ends the sentence
         elif not category:
             err_msg = f"Your device category isn't supported"
         elif not dev_data:
@@ -1282,6 +1356,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             description_placeholders=placeholders,
         )
 
+    async def async_step_confirm_none_added(self, user_input=None):
+        """Submit of the "add all" summary that has nothing to add."""
+        return self._confirm_callback()
+
     async def async_step_confirm(self, msg: str, confirm_callback: Coroutine = None):
         """Create a confirmation config flow page. If submitted, the `confirm_callback` will be called."""
         if confirm_callback:
@@ -1353,6 +1431,10 @@ ONBOARDING_FAILURES = {
     "read_failed": "The device data could not be read.",
     "invalid_metadata": "The device specifications could not be mapped to entities.",
     "no_entity_mapping": "No supported entity definition matches this device's data points.",
+    SPECS_UNAVAILABLE: (
+        "The cloud did not provide the data points (quota used up, plan expired "
+        "or cloud busy); try again later."
+    ),
 }
 
 
@@ -1384,6 +1466,12 @@ async def setup_localtuya_devices(
 
     def update_fails(dev_id: str, reason_code: str):
         cloud_device = devices_cloud_data[dev_id]
+        # Without the data points the cloud withheld, neither of these two is
+        # the device's fault (and waking it would not help).
+        if reason_code in ("empty_dps", "no_entity_mapping") and cloud_device.get(
+            SPECS_UNAVAILABLE
+        ):
+            reason_code = SPECS_UNAVAILABLE
         fails[dev_id] = {
             "name": cloud_device.get(CONF_NAME, dev_id),
             "reason": ONBOARDING_FAILURES[reason_code],
@@ -2107,6 +2195,7 @@ async def onboard_gateway_children(
         "host": host,
         "version": version,
         "total": len(children),
+        "children": list(children),
     }
 
 
@@ -2135,6 +2224,9 @@ async def probe_gateway(
     Two independent proofs: a UDP announcement from that IP under another id
     rules it out at once; and the device must complete the handshake with the
     broker's key (3.4/3.5 negotiate a session key only the right key allows).
+
+    A 3.3 gateway that answers the status request "data unvalid" is refused as
+    well, but under its own error: the address is then not what is wrong.
     """
     found = find_discovered_by_ip(discovered, host)
     if found and found.get(CONF_TUYA_GWID) and found[CONF_TUYA_GWID] != gw_id:
@@ -2150,7 +2242,7 @@ async def probe_gateway(
 
     announced = found.get(CONF_TUYA_VERSION) if found else None
     versions = [str(announced)] if announced else list(GATEWAY_PROBE_VERSIONS)
-    reached = False
+    reached = unreadable = False
     for attempt in range(1, GATEWAY_PROBE_ATTEMPTS + 1):
         for ver in versions:
             try:
@@ -2177,6 +2269,7 @@ async def probe_gateway(
                             or "Error" in response
                             or "Err" in response
                         ):
+                            unreadable = unreadable or iface.data_unvalid_seen
                             continue
                     return ver
             finally:
@@ -2186,6 +2279,8 @@ async def probe_gateway(
         if attempt < GATEWAY_PROBE_ATTEMPTS:
             # A hub with no LAN client for a while refuses the first connect.
             await asyncio.sleep(GATEWAY_CONNECT_RETRY_DELAY)
+    if unreadable:
+        raise GatewayProbeError("gateway_no_status")
     raise GatewayProbeError("wrong_device_at_ip" if reached else "gateway_unreachable")
 
 
@@ -2234,19 +2329,39 @@ async def onboard_relay_gateway(
     return result
 
 
-def relay_summary_placeholders(result: dict) -> dict:
+def nothing_added_error(result: dict, own_devices: dict | None = None) -> str:
+    """The form error for a new gateway none of whose sub-devices could be added.
+
+    Without any failure, every sub-device was skipped because it is set up
+    already, and pressing buttons on them cannot help. `own_devices` are those
+    of the entry being edited.
+    """
+    if result["fails"]:
+        if any(
+            fail.get("reason_code") == SPECS_UNAVAILABLE
+            for fail in result["fails"].values()
+        ):
+            return "no_devices_added_specs"
+        return "no_devices_added"
+    if own_devices and set(result["children"]) <= set(own_devices):
+        return "children_under_other_gateway"
+    return "children_in_other_entry"
+
+
+def relay_summary_placeholders(result: dict, texts: dict | None = None) -> dict:
     """Description placeholders summarising an onboarding outcome (text lives in strings.json)."""
     devices, fails = result["devices"], result["fails"]
+    node = (texts or {}).get("node", "node")
     lines = [
-        f"{d[CONF_FRIENDLY_NAME]} (node {d.get(CONF_NODE_ID)})"
+        f"{d[CONF_FRIENDLY_NAME]} ({node} {d.get(CONF_NODE_ID)})"
         for d in devices.values()
-    ] + [f"{f['name']}: {f['reason']}" for f in fails.values()]
+    ] + failure_lines(fails, texts)
     return {
         "gateway": f"{result['gw_name']} ({result['host']})",
         "added": str(len(devices)),
         "failed": str(len(fails)),
         "skipped": str(max(result["total"] - len(devices) - len(fails), 0)),
-        "details": ("\n```\n" + "\n".join(lines) + "\n```") if lines else "",
+        "details": code_block(lines),
     }
 
 

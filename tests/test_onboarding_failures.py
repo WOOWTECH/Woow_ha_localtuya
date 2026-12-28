@@ -52,6 +52,21 @@ async def test_failure_has_nonempty_safe_reason(monkeypatch, caplog, error, code
     assert "DoNotPrintThis123" not in json.dumps(fails) + caplog.text
 
 
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        (config_flow.EmptyDpsList(), "specs_unavailable"),
+        (TimeoutError(), "timeout"),
+        (config_flow.CannotConnect(), "cannot_connect"),
+        (config_flow.InvalidAuth(), "invalid_auth"),
+    ],
+)
+async def test_withheld_specs_do_not_hide_a_connection_problem(monkeypatch, error, code):
+    cloud = {"failed": child(specs_unavailable=True)}
+    _, fails = await onboard(monkeypatch, cloud, {"failed": error})
+    assert fails["failed"]["reason_code"] == code
+
+
 async def test_bad_child_metadata_does_not_discard_healthy_sibling(monkeypatch):
     cloud = {
         "bad-spec": child(dps_data={"1": {"type": "Integer", "values": "not json"}}),

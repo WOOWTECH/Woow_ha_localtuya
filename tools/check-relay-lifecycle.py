@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO))
 from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from custom_components import localtuya
 from custom_components.localtuya import coordinator, relay_support
@@ -125,6 +126,29 @@ async def settle(hass):
         await asyncio.sleep(0.01)
 
 
+def assert_linked_to_gateway(hass, entry):
+    """One child lends its id to the gateway connection; the other hangs off it."""
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    linked = [d for d in devices if d.via_device_id]
+    assert len(devices) == 2 and len(linked) == 1, devices
+    assert linked[0].via_device_id in {d.id for d in devices if d is not linked[0]}
+
+
+async def rename_entities(hass, entity_ids):
+    """Rename as a user does in the UI: HA core removes and re-adds each entity."""
+    registry = er.async_get(hass)
+    renamed = []
+    for entity_id in entity_ids:
+        new_id = f"{entity_id}_renamed"
+        registry.async_update_entity(entity_id, new_entity_id=new_id)
+        await settle(hass)
+        state = hass.states.get(new_id)
+        assert state is not None, f"{new_id} vanished after the rename"
+        assert state.state == "off", f"{new_id} is {state.state} after the rename"
+        renamed.append(new_id)
+    return renamed
+
+
 async def run(config_dir, *, restarting=False):
     lan = SimulatedLAN()
     broker_calls = []
@@ -183,6 +207,10 @@ async def run(config_dir, *, restarting=False):
             switches = sorted(hass.states.async_entity_ids("switch"))
             assert len(switches) == 2, switches
             assert all(hass.states.get(e).state == "off" for e in switches)
+            assert_linked_to_gateway(hass, entry)
+            if not restarting:
+                switches = await rename_entities(hass, switches)
+                assert_linked_to_gateway(hass, entry)
             assert broker_calls == [], "Startup must use stored keys"
             assert len(lan.sessions) == 1, "Children must share one gateway connection"
             initial_data = copy.deepcopy(dict(entry.data))
@@ -244,6 +272,8 @@ async def run(config_dir, *, restarting=False):
                         "real_ha_lifecycle": True,
                         "simulated_devices": 2,
                         "startup_broker_calls": 0,
+                        "linked_to_gateway_device": True,
+                        "renamed_entities_survive": True,
                         "revoked_tag_preserves_keys": True,
                         "control_after_rejection": True,
                         "reload_preserves_entity_ids": True,

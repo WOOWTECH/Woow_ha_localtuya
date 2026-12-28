@@ -145,8 +145,18 @@ svg.i { width: 20px; height: 20px; fill: currentColor; flex: 0 0 auto; }
   background: var(--field); border-radius: 12px;
   font-family: var(--font-mono); font-size: 16px;
 }
-#status { min-height: 1.6em; color: var(--muted); font-size: 14px; margin-top: 8px; }
-#status.err { color: var(--text); font-weight: 500; }
+/* A toast: with several gateways the pressed button is a screen or more away from any fixed spot in the page.
+   Hidden with opacity, not display, so screen readers keep watching the live region. */
+#status {
+  position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 1;
+  max-width: 728px; margin: 0 auto;
+  background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+  padding: 10px 16px; font-size: 15px; text-align: center;
+  pointer-events: none;
+}
+#status:empty { opacity: 0; }
+#status.err { border-color: var(--blue); border-width: 2px; font-weight: 500; }
 
 ol.steps { list-style: none; padding: 0; counter-reset: s; }
 ol.steps > li {
@@ -240,7 +250,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 3
       <li>打開「渥屋家庭」App，用網關擁有者的帳號登入。</li>
       <li>在設備清單點進那台<strong>網關</strong>（不是它底下的燈、開關或感應器）。</li>
       <li>點右上角的鉛筆（編輯）或「⋯」圖示，進入設備設定。不同版本的 App 位置可能略有不同。</li>
-      <li>點設備名稱，保留原本的名字，在最後面空一格，貼上第 1 步用「複製 #標籤」複製的內容。改完會像這樣：
+      <li>點設備名稱。如果名稱裡已經有以前加的「#標籤」，先把它整段刪掉（舊標籤只要還在名稱裡就仍然有效）。保留原本的名字，在最後面空一格，貼上第 1 步用「複製 #標籤」複製的內容。改完會像這樣：
         <span class="example mono" id="example">客廳網關 #（標籤）</span>
         標籤要放在最後面，後面不要再接其他英文字母或數字。
       </li>
@@ -251,7 +261,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 3
 
   <section class="card" aria-labelledby="h-four">
     <h2 id="h-four"><span class="num" aria-hidden="true">3</span>在 HA 填 4 樣資料</h2>
-    <p class="lead">第一台網關：在 HA 打開 設定 → 裝置與服務 → 新增整合，搜尋「渥屋家庭」。之後的網關：打開這個整合的設定選單，選新增網關。畫面上的欄位名稱以 HA 為準，意思和下面一樣。</p>
+    <p class="lead">第一台網關：在 HA 打開 設定 → 裝置與服務 → 新增整合，搜尋「woowtech home」。之後的網關：打開這個整合的設定選單，選新增網關。畫面上的欄位名稱以 HA 為準，意思和下面一樣。</p>
     <ol class="inputs">
       <li>
         <div class="tile sm" aria-hidden="true"><svg><use href="#i-id"/></svg></div>
@@ -290,7 +300,7 @@ footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 3
   <section class="card" aria-labelledby="h-after">
     <h2 id="h-after">設定完成之後</h2>
     <p>HA 設定成功、設備都正常之後，建議回 App 把網關名稱改回原樣（拿掉標籤）。標籤一拿掉就作廢，之後就算外流也沒有用。</p>
-    <p>以後要讓 HA 重新取得這台網關的資料（例如網關重新配對、加了新的子設備），再回本頁產生新標籤、在 App 改名一次，並在 HA 用新標籤重新設定那台網關。</p>
+    <p>以後要讓 HA 重新取得這台網關的資料（例如網關重新配對、加了新的子設備），再回本頁產生新標籤、在 App 改名一次（名稱裡若還有舊標籤，要先刪掉），並在 HA 用新標籤重新設定那台網關。</p>
   </section>
 
   <section class="card" aria-labelledby="h-multi">
@@ -376,7 +386,9 @@ function boot() {
   var addBtn = document.getElementById('add');
   var statusEl = document.getElementById('status');
   var exampleEl = document.getElementById('example');
+  // {no, tag}: the number is how the technician matches a tag to a gateway, so it never moves.
   var tags = [];
+  var lastNo = 0;
   var statusTimer = null;
 
   function say(msg, isErr) {
@@ -438,10 +450,16 @@ function boot() {
     return b;
   }
 
+  function newRow() {
+    var tag = generateTag();
+    return { no: ++lastNo, tag: tag };
+  }
+
   function render() {
     while (rowsEl.firstChild) rowsEl.removeChild(rowsEl.firstChild);
-    tags.forEach(function (tag, idx) {
-      var n = idx + 1;
+    tags.forEach(function (item, idx) {
+      var n = item.no;
+      var tag = item.tag;
       var row = el('div', { 'class': 'tagrow' });
       var head = el('div', { 'class': 'rowhead' });
       head.appendChild(el('strong', null, '網關 ' + n));
@@ -461,7 +479,7 @@ function boot() {
         copyText(tag, '網關 ' + n + ' 的標籤（不含 #）');
       }));
       actions.appendChild(button('refresh', '重新產生', '重新產生網關 ' + n + ' 的標籤', function () {
-        tags[idx] = generateTag();
+        item.tag = generateTag();
         render();
         say('已重新產生網關 ' + n + ' 的標籤；如果舊的已經貼進 App，請用新的重做第 2 步');
       }));
@@ -469,18 +487,18 @@ function boot() {
       rowsEl.appendChild(row);
     });
     addBtn.disabled = tags.length >= MAX_ROWS;
-    exampleEl.textContent = '客廳網關 #' + tags[0];
+    exampleEl.textContent = '客廳網關 #' + tags[0].tag;
   }
 
   addBtn.addEventListener('click', function () {
     if (tags.length >= MAX_ROWS) return;
-    tags.push(generateTag());
+    tags.push(newRow());
     render();
     if (tags.length >= MAX_ROWS) say('一次最多 ' + MAX_ROWS + ' 台；這幾台設定完後，重新整理本頁再繼續');
   });
 
   try {
-    tags.push(generateTag());
+    tags.push(newRow());
   } catch (e) {
     addBtn.disabled = true;
     say('這個瀏覽器沒有安全的亂數功能，不能產生標籤。請改用新版的 Chrome、Safari、Edge 或 Firefox。', true);

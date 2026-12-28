@@ -135,6 +135,9 @@ class FakeRelayCloudApi:
             if dev_id in self.device_list and "dps_data" in dev:
                 self.device_list[dev_id]["dps_data"] = dev["dps_data"]
 
+    async def async_get_devices_dps_query(self):
+        return "ok"
+
     async def async_get_devices_list(self, force_update=False):
         for g in self._gateways:
             await self.async_onboard_gateway(g["gateway_id"], g["account"], g["tag"])

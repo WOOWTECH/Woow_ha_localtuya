@@ -142,6 +142,19 @@ async def test_data_unvalid_on_a_plain_device_still_switches_to_type_0d():
     assert proto.dev_type == "type_0d"
 
 
+@pytest.mark.parametrize("cmd", [pytuya.CMDType.STATUS, pytuya.CMDType.LAN_EXT_STREAM])
+async def test_an_unreadable_frame_nobody_asked_for_is_ignored(cmd):
+    """It used to raise TypeError out of data_received, which drops the socket."""
+    proto = _protocol(3.3)
+    proto._serves_subdevices = True
+
+    proto.dispatcher._dispatch(
+        pytuya.TuyaMessage(0, cmd, 0, _data_unvalid_reply(), 0)
+    )
+
+    assert proto.data_unvalid_seen
+
+
 async def test_a_cid_request_marks_the_connection_as_a_gateway_connection():
     proto = _protocol(3.3)
     proto.dispatcher.wait_future = AsyncMock(side_effect=TimeoutError("no reply"))
