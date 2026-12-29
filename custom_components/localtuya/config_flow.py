@@ -2468,6 +2468,9 @@ async def gateway_proves_key(interface) -> bool:
         return True
     if interface is None or getattr(interface, "version", None) not in (3.2, 3.3):
         return False
+    # Others share this connection: "data unvalid" to this one query must not
+    # change how they are asked, also when no sub-device was queried before.
+    interface._serves_subdevices = True
     try:
         await interface.exchange(pytuya.CMDType.DP_QUERY)
     except Exception as ex:  # pylint: disable=broad-except
