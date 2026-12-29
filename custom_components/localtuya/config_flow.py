@@ -1541,8 +1541,15 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 )
                 for entity in self.entities
             }
-            if errors:  # keep what was typed, to be corrected
-                defaults = {**defaults, **user_input}
+            if errors:  # keep what was typed, to be corrected; also what was cleared
+                cleared = {
+                    CONF_MANUAL_DPS,
+                    CONF_RESET_DPIDS,
+                    CONF_SCAN_INTERVAL,
+                    CONF_DEVICE_SLEEP_TIME,
+                } - set(user_input)
+                defaults = {k: v for k, v in defaults.items() if k not in cleared}
+                defaults |= user_input
             schema = schema_suggested_values(
                 options_schema(self.entities, platform_names), **defaults
             )
@@ -1892,10 +1899,15 @@ ONBOARDING_FAILURES = {
 
 def onboarding_failure_code(error: Exception) -> str:
     """Classify a failed child without exposing an exception's payload."""
-    if isinstance(error, EmptyDpsList):
-        return "empty_dps"
     if isinstance(error, TimeoutError):
         return "timeout"
+    if isinstance(error, GatewayNotProven) and isinstance(
+        error.__cause__, TimeoutError
+    ):
+        # Operating the sub-device would not help: the gateway did not answer.
+        return "timeout"
+    if isinstance(error, EmptyDpsList):
+        return "empty_dps"
     if isinstance(error, InvalidAuth):
         return "invalid_auth"
     if isinstance(error, (CannotConnect, OSError)):
@@ -2216,7 +2228,7 @@ def strip_dps_values(user_input, dps_strings):
 
 
 # The digits and separators a Chinese input method types.
-_TYPED_DPS = str.maketrans("０１２３４５６７８９，、", "0123456789,,")
+_TYPED_DPS = str.maketrans("０１２３４５６７８９，、；;", "0123456789,,,,")
 
 
 def parse_manual_dps(text: str | None) -> str:
@@ -2413,6 +2425,7 @@ class GatewaySession:
 
 
 LIVE_GATEWAY_WAIT = 90
+DETECT_TIMEOUT = 5  # to connect and read the data points, per protocol version
 
 
 async def wait_for_live_connection(device, timeout: float) -> bool:
@@ -2444,6 +2457,24 @@ async def nudge_subdevice_dps(interface, cid: str, logger, wait: float = 2.0) ->
         return {}
 
 
+async def gateway_proves_key(interface) -> bool:
+    """Whether the gateway behind this open connection uses the local key.
+
+    3.4 and later prove it in the handshake. A 3.3 gateway whose sub-device
+    stays silent has sent nothing to judge by, so it is asked for a status of
+    its own; "data unvalid" is an answer too, if the key can read it.
+    """
+    if getattr(interface, "key_proven", False) is True:
+        return True
+    if interface is None or getattr(interface, "version", None) not in (3.2, 3.3):
+        return False
+    try:
+        await interface.exchange(pytuya.CMDType.DP_QUERY)
+    except Exception as ex:  # pylint: disable=broad-except
+        _LOGGER.debug("The gateway did not answer a status query: %s", ex)
+    return getattr(interface, "key_proven", False) is True
+
+
 async def validate_input(entry_runtime: HassLocalTuyaData, data):
     """Validate the user input allows us to connect."""
     logger = pytuya.ContextualLogger()
@@ -2458,6 +2489,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     bypass_handshake = False  # In-case device is passive.
     proven = False  # The gateway of this sub-device took the key.
     typed_dps = False  # The user named DPs of a sub-device and its gateway is fine.
+    timed_out = None  # A sub-device (or its gateway) did not answer in time.
 
     cid = data.get(CONF_NODE_ID, None)
     localtuya_devices = entry_runtime.devices
@@ -2482,10 +2514,12 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
         else:
             # If 'auto' will be loop through supported protocols.
             for ver in SUPPORTED_PROTOCOL_VERSIONS:
+                if cid:
+                    interface = None  # not the closed one of the version before
                 try:
                     version = ver if auto_protocol else conf_protocol
                     logger.info(f"Connecting with protocol version: {version}")
-                    async with asyncio.timeout(5):
+                    async with asyncio.timeout(DETECT_TIMEOUT):
                         interface = await pytuya.connect(
                             data[CONF_HOST],
                             data[CONF_DEVICE_ID],
@@ -2513,9 +2547,19 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                     # keep trying other versions.
                     continue
                 except (OSError, ValueError) as ex:
-                    logger.error(f"Connection failed! {ex}")
-                    error = ex
-                    break
+                    if not (cid and isinstance(ex, TimeoutError)):
+                        logger.error(f"Connection failed! {ex}")
+                        error = ex
+                        break
+                    if interface is None:
+                        logger.error("The gateway did not accept a connection")
+                        error = CannotConnect()
+                        break
+                    # The gateway may refuse the key (3.4 and later: it hangs up
+                    # or falls silent), or just the sub-device does not answer.
+                    # Which of the two is decided further down.
+                    logger.info(f"No answer on protocol version {version}: {ex}")
+                    timed_out = ex
                 except:
                     continue
                 finally:
@@ -2524,6 +2568,16 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                         bypass_connection = True
                     if not error and not interface:
                         error = InvalidAuth
+
+                if cid:
+                    # No data points on this version, but no fatal error either.
+                    if not auto_protocol:
+                        break
+                    if await gateway_proves_key(interface):
+                        conf_protocol = version
+                        break
+                    # A gateway accepts one to three clients.
+                    await interface.close()
 
         if conf_reset_dpids := data.get(CONF_RESET_DPIDS):
             reset_ids_str = conf_reset_dpids.split(",")
@@ -2581,7 +2635,10 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
             detected_dps = {}
 
         # Asked here, because a closed connection proves nothing.
-        proven = bool(cid) and getattr(interface, "key_proven", False) is True
+        proven = bool(cid) and await gateway_proves_key(interface)
+        if timed_out and not proven and not detected_dps and not error:
+            error = GatewayNotProven()
+            error.__cause__ = timed_out
 
         # if manual DPs are set, merge these.
         # detected_dps_device used to prevent user from bypass handshake manual dps.
