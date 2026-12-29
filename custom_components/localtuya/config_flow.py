@@ -34,7 +34,12 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.core import callback, HomeAssistant
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
-from homeassistant.data_entry_flow import AbortFlow, section
+from homeassistant.data_entry_flow import (
+    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
+    AbortFlow,
+    FlowResultType,
+    section,
+)
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.const import (
     CONF_CLIENT_ID,
@@ -391,6 +396,11 @@ def code_block(lines: list[str]) -> str:
 # got the answer that opened the step. Work that ends before that would leave the
 # dialog on its spinner for good, so a progress step lasts at least this long.
 PROGRESS_MIN_SECONDS = 2
+# On a slower line that is still too early, and Home Assistant announces the end
+# only once: until the browser has fetched the outcome, look this often (and at
+# most this long) for one that started listening late, and announce it again.
+ANNOUNCE_POLL_SECONDS = 0.25
+ANNOUNCE_MAX_SECONDS = 600
 
 
 class RelayGatewayMixin:
@@ -404,6 +414,7 @@ class RelayGatewayMixin:
     _gateway_task: asyncio.Task | None = None
     _gateway_result: dict | None = None
     _relay_record: dict | None = None
+    _announce_task: asyncio.Task | None = None
 
     def _start_gateway_task(self, work):
         """Run `work` in the background, behind a progress step the browser can follow."""
@@ -412,6 +423,62 @@ class RelayGatewayMixin:
             await asyncio.gather(work, asyncio.sleep(PROGRESS_MIN_SECONDS))
 
         self._gateway_task = self.hass.async_create_task(visible())
+
+    def _progress_done(self, next_step_id: str):
+        """End the progress step, also for a browser that is not listening yet.
+
+        Home Assistant announces it right after this returns, so whoever listens
+        by now is told by that; `_announce_again` is for those who come later.
+        """
+        self._announce_task = self.hass.async_create_background_task(
+            self._announce_again(self._announce_listeners()),
+            f"{DOMAIN} progress end",
+        )
+        return self.async_show_progress_done(next_step_id=next_step_id)
+
+    def _announce_listeners(self) -> int:
+        return self.hass.bus.async_listeners().get(EVENT_DATA_ENTRY_FLOW_PROGRESSED, 0)
+
+    async def _announce_again(self, listeners: int):
+        """Repeat the announcement whenever somebody new listens, until it was fetched.
+
+        Not on a timer: each announcement makes a browser that did hear the
+        first one fetch the step once more.
+        """
+        for _ in range(int(ANNOUNCE_MAX_SECONDS / ANNOUNCE_POLL_SECONDS)):
+            await asyncio.sleep(ANNOUNCE_POLL_SECONDS)
+            step = self.cur_step
+            if not step or step["type"] != FlowResultType.SHOW_PROGRESS_DONE:
+                return
+            before, listeners = listeners, self._announce_listeners()
+            if listeners > before:
+                self.hass.bus.async_fire(
+                    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
+                    {"handler": self.handler, "flow_id": self.flow_id, "refresh": True},
+                )
+
+    @callback
+    def async_remove(self) -> None:
+        """The dialog was closed, or the flow is finished."""
+        if self._announce_task is not None:
+            self._announce_task.cancel()
+        super().async_remove()
+
+    def _shown_form(self, step_id: str, user_input):
+        """The form on screen, when a browser fetches it again; else None.
+
+        A fetch comes without input (a submit has at least {}), and must neither
+        clear the form's error nor count as its submit.
+        """
+        step = self.cur_step
+        if (
+            user_input is None
+            and step
+            and step["type"] == FlowResultType.FORM
+            and step["step_id"] == step_id
+        ):
+            return step
+        return None
 
     def _relay_base_url(self) -> str:
         raise NotImplementedError
@@ -449,10 +516,10 @@ class RelayGatewayMixin:
                     progress_action="onboard_gateway",
                     progress_task=self._gateway_task,
                 )
-            return self.async_show_progress_done(next_step_id=result_step_id)
+            return self._progress_done(result_step_id)
 
         if user_input is None:
-            return self._relay_gateway_form(step_id)
+            return self._shown_form(step_id, None) or self._relay_gateway_form(step_id)
 
         record, error = relay_support.clean_gateway_input(user_input)
         if error:
@@ -918,8 +985,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     progress_action="onboard_gateway",
                     progress_task=self._gateway_task,
                 )
-            return self.async_show_progress_done(next_step_id="gateway_result")
+            return self._progress_done("gateway_result")
 
+        if shown := self._shown_form("add_gateway", user_input):
+            return shown
         errors = {}
         placeholders = {}
         if user_input is not None:
@@ -1020,6 +1089,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
     async def async_step_relay_gateway_confirm(self, user_input=None):
         """Store the gateway and its new sub-devices in the entry."""
+        if shown := self._shown_form("relay_gateway_confirm", user_input):
+            return shown
         pending, self._relay_pending = self._relay_pending, None
         if pending is None:
             return await self.async_step_add_relay_gateway()
@@ -1093,10 +1164,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     progress_action="check_gateway_key",
                     progress_task=self._gateway_task,
                 )
-            return self.async_show_progress_done(next_step_id="gateway_key_result")
+            return self._progress_done("gateway_key_result")
 
         if user_input is None:
-            return self._gateway_key_form()
+            return self._shown_form("gateway_key", None) or self._gateway_key_form()
 
         choice, key = user_input[CONF_GATEWAY_ID], user_input[CONF_LOCAL_KEY].strip()
         data = self.config_entry.data
@@ -1248,11 +1319,15 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
     async def async_step_confirm_gateway(self, user_input=None):
         """Submit of the by-IP gateway summary."""
-        return self._confirm_callback()
+        return (
+            self._shown_form("confirm_gateway", user_input) or self._confirm_callback()
+        )
 
     async def async_step_confirm_nothing(self, user_input=None):
         """Submit of the by-IP gateway summary that has nothing to add."""
-        return self._confirm_callback()
+        return (
+            self._shown_form("confirm_nothing", user_input) or self._confirm_callback()
+        )
 
     async def async_step_edit_device(self, user_input=None):
         """Handle editing a device."""
@@ -1408,7 +1483,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 withheld = (cloud_devs.get(self.selected_device) or {}).get(
                     SPECS_UNAVAILABLE
                 )
-                errors["base"] = SPECS_UNAVAILABLE if withheld else "empty_dps"
+                silent = "sub_device_silent" if self.nodeID else "empty_dps"
+                errors["base"] = SPECS_UNAVAILABLE if withheld else silent
             except (OSError, ValueError, pytuya.parser.DecodeError) as ex:
                 _LOGGER.debug("Unexpected exception: %s", ex)
                 placeholders["ex"] = str(ex)
@@ -1766,7 +1842,14 @@ class EmptyDpsList(exceptions.HomeAssistantError):
 
 
 ONBOARDING_FAILURES = {
-    "empty_dps": "No data points received; wake the device and try again.",
+    "empty_dps": (
+        "No data points received; operate the device once (a button on it, or the "
+        "app), then try again."
+    ),
+    "empty_dps_offline": (
+        "No data points received, and the cloud lists this device as offline; check "
+        "its power or battery and that it works in the app, then try again."
+    ),
     "timeout": "The device did not respond in time; check its connection and try again.",
     "cannot_connect": "Cannot connect to the device through this gateway.",
     "invalid_auth": "The device did not accept the local key.",
@@ -1814,6 +1897,8 @@ async def setup_localtuya_devices(
             SPECS_UNAVAILABLE
         ):
             reason_code = SPECS_UNAVAILABLE
+        elif reason_code == "empty_dps" and cloud_device.get("online") is False:
+            reason_code = "empty_dps_offline"
         fails[dev_id] = {
             "name": cloud_device.get(CONF_NAME, dev_id),
             "reason": ONBOARDING_FAILURES[reason_code],
@@ -2331,6 +2416,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     close = True
     bypass_connection = False  # On users risk, only used for low-power power devices
     bypass_handshake = False  # In-case device is passive.
+    typed_dps = False  # The user named DPs of a sub-device and its gateway is fine.
 
     cid = data.get(CONF_NODE_ID, None)
     localtuya_devices = entry_runtime.devices
@@ -2471,6 +2557,15 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                     continue
                 if str(new_dps) not in detected_dps:
                     detected_dps[new_dps] = -1
+            # A sub-device may be silent while its gateway answers: there is
+            # nothing left to check, so the DPs the user typed are enough.
+            typed_dps = (
+                bool(cid)
+                and getattr(interface, "key_proven", False) is True
+                and any(dps.isdigit() and dps != "0" for dps in manual_dps_list)
+            )
+            if typed_dps and conf_protocol == "auto":
+                conf_protocol = str(interface.version)
 
     except (ConnectionRefusedError, ConnectionResetError) as ex:
         raise CannotConnect from ex
@@ -2509,7 +2604,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     # --- Cloud: We will use the DPS found on cloud if exists.
     # --- No cloud: user will have to input the DPS manually.
     if not detected_dps_device and not (
-        (cloud_dp_codes or detected_dps) and bypass_handshake
+        (cloud_dp_codes or detected_dps) and (bypass_handshake or typed_dps)
     ):
         raise EmptyDpsList
 

@@ -276,6 +276,7 @@
             "cloud_required": "This needs the Cloud API account: configure it first (Manage Cloud API account).",
             "gateway_not_discovered": "No Tuya device is broadcasting from that IP. Check the IP, make sure HA and the gateway share the same L2 network, or enter the gateway Device ID manually.",
             "gateway_not_in_cloud": "Gateway {gw_id} is not in the Cloud project device list. Check the data center and that the OEM app is linked to the project (Link My App).",
+            "sub_device_silent": "The gateway returned no data for this sub-device. Check in the app that it is online, operate it once (a button on it, or the app), then submit again. If that does not help and you know them, type its data point numbers in the manual DPs field (for example 1,2) and submit: the device can then be added without data.",
             "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list.",
             "verification_failed": "The ID, account or tag does not match.",
             "locked": "Too many attempts. Try again in 15 minutes.",
@@ -400,7 +401,10 @@
             "message": "Current Temperature °C | Target Temperature: °F"
         },
         "reason_empty_dps": {
-            "message": "No data points received; wake the device and try again."
+            "message": "No data points received; operate the device once (a button on it, or the app), then try again."
+        },
+        "reason_empty_dps_offline": {
+            "message": "No data points received, and the cloud lists this device as offline; check its power or battery and that it works in the app, then try again."
         },
         "reason_timeout": {
             "message": "The device did not respond in time; check its connection and try again."
