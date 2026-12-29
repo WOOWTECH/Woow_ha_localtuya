@@ -359,7 +359,7 @@ async def temperature_unit_labels(hass: HomeAssistant) -> dict[str, str]:
         ),
         texts.get(
             "unit_current_c_target_f",
-            "Current Temperature °C | Target Temperature: °F ",
+            "Current Temperature °C | Target Temperature: °F",
         ),
     ]
     return dict(zip([units[0][0], units[1][0], *mixed], [v for _, v in units]))
@@ -1429,11 +1429,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             self.nodeID = defaults.get(CONF_NODE_ID, None)
 
             def for_device() -> str:
+                # The space is added here: Hassfest allows none at the ends of a string.
                 if self.nodeID:
-                    return texts.get(
-                        "for_sub_device", " for sub-device `{device}` (node {node})"
+                    return " " + texts.get(
+                        "for_sub_device", "for sub-device `{device}` (node {node})"
                     ).format(device=dev_id, node=self.nodeID)
-                return texts.get("for_device", " for device `{device}`").format(
+                return " " + texts.get("for_device", "for device `{device}`").format(
                     device=dev_id
                 )
 

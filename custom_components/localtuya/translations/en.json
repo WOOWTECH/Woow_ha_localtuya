@@ -521,7 +521,7 @@
             "message": "Target Temperature: °C | Current Temperature °F"
         },
         "unit_current_c_target_f": {
-            "message": "Current Temperature °C | Target Temperature: °F "
+            "message": "Current Temperature °C | Target Temperature: °F"
         },
         "reason_empty_dps": {
             "message": "No data points received; wake the device and try again."
@@ -557,10 +557,10 @@
             "message": "Add Device Manually"
         },
         "for_device": {
-            "message": " for device `{device}`"
+            "message": "for device `{device}`"
         },
         "for_sub_device": {
-            "message": " for sub-device `{device}` (node {node})"
+            "message": "for sub-device `{device}` (node {node})"
         },
         "new_key_note": {
             "message": "NOTE: a new local_key has been retrieved using cloud API"

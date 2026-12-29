@@ -216,7 +216,7 @@ async def test_entity_settings_screens_are_translated(tmp_path, monkeypatch):
         form = await submit(hass, form, {"selected_device": C1})
         assert form["step_id"] == "configure_device"
         assert form["description_placeholders"]["for_device"] == (
-            f"（子設備 `{C1}`，節點 a4c101）"
+            f" （子設備 `{C1}`，節點 a4c101）"
         )
         text = await description(hass, form)
         assert "Sub-Device" not in text
@@ -254,6 +254,22 @@ def test_a_list_in_a_form_can_wrap_and_is_read_as_typed():
     assert "```" not in text
     assert text == "\n- `*Lamp* '2': too long`\n- `Fan`\n\n"
     assert config_flow.code_block([]) == ""
+
+
+def test_no_text_starts_or_ends_with_a_space():
+    """Hassfest rejects it."""
+
+    def texts(node, path=""):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield from texts(value, f"{path}.{key}")
+        else:
+            yield path, node
+
+    files = [LOCALTUYA / "strings.json", *(LOCALTUYA / "translations").glob("*.json")]
+    for file in files:
+        for path, text in texts(json.loads(file.read_text(encoding="utf-8"))):
+            assert text == text.strip(), (file.name, path)
 
 
 def test_checkbox_labels_carry_no_markdown():
