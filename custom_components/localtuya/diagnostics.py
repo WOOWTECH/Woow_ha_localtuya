@@ -13,6 +13,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 
 from . import HassLocalTuyaData, relay_support
 from .const import (
+    CONF_GATEWAY_ID,
     CONF_GATEWAYS,
     CONF_LOCAL_KEY,
     CONF_NO_CLOUD,
@@ -103,7 +104,10 @@ async def async_get_config_entry_diagnostics(
     tuya_api = hass_localtuya.cloud_data
     # censoring private information on integration diagnostic data
     if relay_support.is_relay_entry(entry.data):
-        await relay_support.refresh_device_list(tuya_api)
+        # Only what is held (nothing after a restart): a download asks the key
+        # service nothing. Why it may be old or missing (ids cut short).
+        failures = dict.fromkeys(tuya_api.pending, "no_answer_yet") | tuya_api.errors
+        data["cloud_errors"] = {gw_id[:6]: code for gw_id, code in failures.items()}
         data[CONF_GATEWAYS] = redact_gateways(entry.data.get(CONF_GATEWAYS, []))
     else:
         if data.get(CONF_NO_CLOUD, True) is not True:
@@ -125,6 +129,13 @@ async def async_get_device_diagnostics(
     """Return diagnostics for a device entry."""
     data = {}
     dev_id = list(device.identifiers)[0][1].split("_")[-1]
+    if dev_id not in entry.data[CONF_DEVICES]:
+        # A gateway device of a relay entry: only its record exists.
+        gateways = [
+            g for g in entry.data.get(CONF_GATEWAYS, []) if g[CONF_GATEWAY_ID] == dev_id
+        ]
+        data["gateway"] = redact_gateways(gateways)
+        return redact_relay_strings(data, entry.data)
     data[DEVICE_CONFIG] = obfuscate_device_config(
         {dev_id: entry.data[CONF_DEVICES][dev_id]}
     )[dev_id]

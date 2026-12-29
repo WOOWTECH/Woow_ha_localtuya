@@ -102,7 +102,7 @@
                     "local_key": "Klucz Lokalny",
                     "node_id": "(Opcjonalnie) Id Node urządzenia podrzędnego",
                     "protocol_version": "Wersja Protokołu",
-                    "enable_debug": "Włącz debugowanie (należy włączyć również ręcznie w pliku `configuration.yaml`)",
+                    "enable_debug": "Włącz debugowanie (należy włączyć również ręcznie w pliku configuration.yaml)",
                     "scan_interval": "(Opcjonalnie) Interwał skanowania w sekundach, jeśli nie skanuje się automatycznie",
                     "entities": "Skonfigurowane encje (odznacz, aby usunąć)",
                     "add_entities": "Dodaj nowe encje",

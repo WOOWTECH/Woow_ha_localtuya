@@ -174,7 +174,7 @@ async def test_a_gateway_with_nothing_to_add_lists_the_reasons_outside_the_error
         lines = (await description(hass, form)).splitlines()
         reason = CHINESE_REASON if language == "zh-Hant" else ENGLISH
         for name in ("Hall", "Kitchen", "Attic"):
-            assert sum(line.startswith(f"{name}: {reason}") for line in lines) == 1
+            assert sum(line.startswith(f"- `{name}: {reason}") for line in lines) == 1
 
 
 async def test_auto_configure_gives_the_reason_in_the_ha_language(
@@ -270,8 +270,15 @@ async def test_add_all_that_adds_nothing_says_why(tmp_path, monkeypatch, languag
         text = await description(hass, summary)
         reason = CHINESE_REASON if language == "zh-Hant" else ENGLISH
         assert f"Kitchen: {reason}" in text and f"Attic: {reason}" in text, text
-        done = await submit(hass, summary, {})
-        assert done["type"] == "create_entry", done
+        # On to the manual form, as before there was a summary.
+        manual = await submit(hass, summary, {})
+        assert manual["type"] == "form", manual
+        assert manual["step_id"] == "configure_device", manual
+        suggested = {
+            str(key): (key.description or {}).get("suggested_value")
+            for key in manual["data_schema"].schema
+        }
+        assert suggested["device_id"] == NEW and suggested["friendly_name"] == "Kitchen"
         await settle(hass)
         assert entry.data["devices"] == before
 
@@ -292,9 +299,10 @@ async def test_a_changed_key_is_offered_without_reaching_the_log(
         entry,
         _lan,
     ):
-        menu = await hass.config_entries.options.async_init(entry.entry_id)
-        await settle(hass)  # opening the options fetched the list
-        form = await submit(hass, menu, {"next_step_id": "edit_device"})
+        # Choosing "Add new device" fetches the list; opening the menu does not.
+        form = await options_flow(hass, entry, "add_device")
+        hass.config_entries.options.async_abort(form["flow_id"])
+        form = await options_flow(hass, entry, "edit_device")
         caplog.clear()
         form = await submit(hass, form, {"selected_device": C1})
         assert form["step_id"] == "configure_device", form

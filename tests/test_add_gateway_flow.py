@@ -44,6 +44,7 @@ async def _handler(monkeypatch, *, no_cloud=False, discovered=None):
     # No hub on the test network: fail the shared session fast.
     monkeypatch.setattr(config_flow.pytuya, "connect", AsyncMock(side_effect=OSError(113, "unreachable")))
     monkeypatch.setattr(config_flow, "GATEWAY_CONNECT_RETRY_DELAY", 0)
+    monkeypatch.setattr(config_flow, "PROGRESS_MIN_SECONDS", 0)
 
     handler = config_flow.LocalTuyaOptionsFlowHandler(entry)
     handler.hass = hass
@@ -98,16 +99,8 @@ async def test_add_gateway_success_uses_gateway_version_and_children(monkeypatch
         return devices, {}
 
     monkeypatch.setattr(config_flow, "setup_localtuya_devices", fake_setup)
-    confirmed = {}
-
-    async def fake_confirm(msg, confirm_callback=None):
-        confirmed["msg"] = msg
-        confirmed["cb"] = confirm_callback
-        return {"type": "confirm"}
-
-    handler.async_step_confirm = fake_confirm
-
-    assert await _onboard(handler, "192.168.1.50") == {"type": "confirm"}
+    confirmed = await _onboard(handler, "192.168.1.50")
+    assert confirmed["step_id"] == "confirm_gateway"
 
     disc = captured["discovered"]
     assert set(disc) == {"bf01bulb", "bf02sw"}
@@ -118,8 +111,9 @@ async def test_add_gateway_success_uses_gateway_version_and_children(monkeypatch
     # DP specs were fetched only for the children, not the whole account.
     fetched = {c.args[0] for c in cloud.async_get_device_functions.await_args_list}
     assert fetched == {"bf01bulb", "bf02sw"}
-    assert "Succeeded sub-devices: ``2``" in confirmed["msg"]
-    assert "CCT bulb (node a4c101)" in confirmed["msg"]
+    placeholders = confirmed["description_placeholders"]
+    assert placeholders["added"] == "2" and placeholders["failed"] == "0"
+    assert "CCT bulb (node a4c101)" in placeholders["added_list"]
 
 
 async def test_add_gateway_defers_the_slow_half_to_a_progress_step(monkeypatch):

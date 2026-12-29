@@ -29,9 +29,10 @@ def device_info_of(monkeypatch, has_via_device_id, registered=True, **device):
     monkeypatch.setattr(entity_module, "_HAS_VIA_DEVICE_ID", has_via_device_id)
     monkeypatch.setattr(entity_module.dr, "async_get", lambda hass: registry)
 
-    tuya_device = Mock(entry_id="entry1", is_subdevice=True)
+    tuya_device = Mock(
+        entry_id="entry1", is_subdevice=True, parent_gateway_id=GATEWAY_ID
+    )
     tuya_device.id = CHILD["device_id"]
-    tuya_device.gateway.id = GATEWAY_ID
     for name, value in device.items():
         setattr(tuya_device, name, value)
 
@@ -68,8 +69,8 @@ def test_newer_ha_leaves_the_link_alone_until_the_gateway_is_registered(monkeypa
     "device",
     [
         {"is_subdevice": False},
-        # The child whose id the gateway connection borrows has no parent.
-        {"id": GATEWAY_ID},
+        # No gateway device to sit under: never a sibling instead.
+        {"parent_gateway_id": None},
     ],
 )
 def test_no_link_for_a_device_that_has_no_parent(

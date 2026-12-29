@@ -98,7 +98,7 @@
           "local_key": "المفتاح المحلي (Local Key)",
           "node_id": "(اختياري) معرف الأجهزة الفرعية",
           "protocol_version": "إصدار البروتوكول",
-          "enable_debug": "تمكين التصحيح (يجب تمكينه يدويًا في `configuration.yaml` أيضًا)",
+          "enable_debug": "تمكين التصحيح (يجب تمكينه يدويًا في configuration.yaml أيضًا)",
           "scan_interval": "(اختياري) الفاصل الزمني للمسح بالثواني، إذا كان الجهاز لا يمسح تلقائيًا",
           "entities": "الكيانات التي تم تكوينها (قم بإلغاء التحديد للحذف)",
           "add_entities": "إضافة كيان (كيانات) جديدة",
@@ -110,7 +110,7 @@
       },
       "device_setup_method": {
         "title": "تكوين كيانات الجهاز",
-        "description": "سيحاول woowtech home اكتشاف بقية التكوين تلقائيًا. ",
+        "description": "سيحاول woowtech home اكتشاف بقية التكوين تلقائيًا.",
         "menu_options": {
           "auto_configure_device": "اكتشف كيانات الجهاز تلقائيًا",
           "pick_entity_type": "قم بتكوين كيانات الجهاز يدويًا",
@@ -119,7 +119,7 @@
       },
       "auto_configure_device": {
         "title": "التكوين التلقائي",
-        "description": "حدث خطأ: {err_msg}. ",
+        "description": "حدث خطأ: {err_msg}.",
         "menu_options": {
           "device_setup_method": "العودة إلى طريقة الإعداد"
         }

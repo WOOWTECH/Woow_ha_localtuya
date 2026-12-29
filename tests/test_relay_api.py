@@ -10,6 +10,7 @@ import json
 import logging
 import traceback
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from custom_components.localtuya import relay_support
 from custom_components.localtuya.core import relay_api
@@ -397,7 +399,7 @@ async def test_rejected_values_are_not_retried_by_the_background_sync(two_gatewa
     assert len(two_gateways.calls) == 2
 
 
-async def test_an_explicit_refresh_is_never_held_back(two_gateways):
+async def test_an_explicit_onboard_is_never_held_back(two_gateways):
     api = make_api(two_gateways, [GATEWAY_A])
     await api.async_get_devices_list()
     two_gateways.error(GW_A, 403, "verification_failed")
@@ -406,8 +408,161 @@ async def test_an_explicit_refresh_is_never_held_back(two_gateways):
 
     assert await api.async_get_devices_list(force_update=True) == "verification_failed"  # backed off
     assert len(two_gateways.calls) == 2
-    await api.async_refresh_gateway(GW_A)  # the caller decides when
+    with pytest.raises(RelayError) as held:
+        await api.async_refresh_gateway(GW_A)
+    assert held.value.code == "verification_failed" and held.value.retry_in == 1800
+    assert len(two_gateways.calls) == 2
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)  # the user submitted the form
     assert len(two_gateways.calls) == 3 and api.errors == {}
+    await api.async_refresh_gateway(GW_A)  # accepted since: nothing left to hold back
+    assert len(two_gateways.calls) == 4
+
+
+async def test_a_reload_does_not_ask_again_about_refused_values(two_gateways):
+    """Saving one gateway reloads the entry; the others' refused tags must not use
+    up the failures the broker allows (5 in 15 minutes) before it locks them."""
+    old, new = "OldTag7Kq9mP2xLd", TAG_A
+    refused, clock = {}, Clock()
+
+    def reloaded(tag):
+        api = make_api(two_gateways, [{**GATEWAY_A, "tag": tag}, GATEWAY_B], refused=refused)
+        api._now = clock
+        return api
+
+    with pytest.raises(RelayError):
+        await reloaded(old).async_refresh_gateway(GW_A)
+    for _ in range(3):
+        api = reloaded(old)
+        # Opening the settings and a failing connection, at the same moment.
+        listed, refresh = await asyncio.gather(
+            api.async_get_devices_list(), api.async_refresh_gateway(GW_A), return_exceptions=True
+        )
+        assert listed == refresh.code == "verification_failed"
+        assert api.errors == {GW_A: "verification_failed"} and GW_B in api.device_list
+        clock.advance(60)
+    assert len(two_gateways.calls_for(gateway_id=GW_A)) == 1
+
+    # A new tag is asked about at once, in the form as well as after saving it.
+    assert GW_A in await reloaded(old).async_onboard_gateway(GW_A, ACCOUNT_A, new)
+    assert GW_A in await reloaded(new).async_refresh_gateway(GW_A)
+    assert len(two_gateways.calls_for(gateway_id=GW_A)) == 3
+
+    # The old tag, put back on the name, is found when the wait is over.
+    two_gateways.gateways[GW_A]["tag"] = old
+    clock.advance(1800 - 180)
+    assert GW_A in await reloaded(old).async_refresh_gateway(GW_A)
+    assert GW_A in await reloaded(old).async_refresh_gateway(GW_A)
+
+
+async def test_two_paths_waiting_for_one_refusal_ask_once(two_gateways):
+    two_gateways.delay = 0.05
+    api = make_api(two_gateways, [{**GATEWAY_A, "tag": "WrongTag12345678"}])
+    listing = asyncio.create_task(api.async_get_devices_list())
+    await asyncio.sleep(0.02)  # the settings menu asks first, a failing connection right after
+    with pytest.raises(RelayError):
+        await api.async_refresh_gateway(GW_A)
+    await listing
+    assert len(two_gateways.calls) == 1
+
+
+def quota_refusal(**more):
+    return {"ok": False, "error": "verification_unavailable", "reason": "monthly_quota", **more}
+
+
+def in_days(days):
+    return dt_util.utcnow() + timedelta(days=days)
+
+
+@pytest.mark.parametrize(
+    "said, header, days",
+    [
+        (in_days(3).isoformat(), "60", 3),  # the date wins
+        (in_days(3).strftime("%Y-%m-%dT%H:%M:%SZ"), None, 3),
+        (in_days(3).replace(tzinfo=None).isoformat(), None, 3),  # taken as UTC
+        (None, "172800", 2),
+        ("soon", "172800", 2),
+        (12, "172800", 2),
+        ("2026-02-31T00:00:00Z", "172800", 2),
+        ("2020-01-01T00:00:00Z", "172800", 2),  # over
+        ("9999-12-31T23:59:59Z", "172800", 2),  # nobody waits that long
+    ],
+    ids=["date", "z", "naive", "none", "text", "number", "no-such-day", "past", "far"],
+)
+def test_when_the_quota_is_back(said, header, days):
+    at = relay_api._quota_available_at(quota_refusal(available_at=said), header)
+    assert abs(at - in_days(days)) < timedelta(hours=1)
+
+
+@pytest.mark.parametrize("header", [None, "", "0", "-5", "99999999", "9" * 5000, "Fri, 01 Jan"])
+@pytest.mark.parametrize("now", ["2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z", "2027-01-31T12:00:00Z"])
+def test_without_a_usable_date_it_is_the_next_month(monkeypatch, header, now):
+    now = dt_util.parse_datetime(now)
+    monkeypatch.setattr(relay_api.dt_util, "utcnow", lambda: now)
+    at = relay_api._quota_available_at(quota_refusal(), header)
+    # The 1st has begun even in the last time zone (UTC-12).
+    assert (at.day, at.hour) == (1, 12) and at.month == now.month % 12 + 1
+    assert timedelta(0) < at - now <= relay_api.MAX_QUOTA_WAIT
+
+
+async def test_a_quota_refusal_is_known_by_its_reason(two_gateways):
+    api = make_api(two_gateways, [GATEWAY_A])
+    two_gateways.script(GW_A, 503, quota_refusal(available_at=in_days(3).isoformat()))
+    with pytest.raises(RelayError) as exc:
+        await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert exc.value.code == "monthly_quota" and exc.value.status == 503
+    assert exc.value.retry_in == pytest.approx(3 * 86400, abs=60)
+    assert len(two_gateways.calls) == 1  # not retried
+
+    two_gateways.script(GW_A, 503, quota_refusal(reason="other"))
+    with pytest.raises(RelayError) as exc:
+        await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert exc.value.code == "verification_unavailable"
+    two_gateways.script(GW_A, 503, {"ok": False, "error": "monthly_quota"})  # not the contract
+    with pytest.raises(RelayError) as exc:
+        await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert exc.value.code == "upstream_error"
+
+
+async def test_a_used_up_quota_silences_every_client_until_the_date(two_gateways):
+    quota, clock = {}, Clock()
+
+    def client():  # a reload, or the scratch client of a form
+        api = make_api(two_gateways, [GATEWAY_A, GATEWAY_B], quota=quota)
+        api._now = clock
+        return api
+
+    refusal = quota_refusal(available_at=in_days(3).isoformat())
+    two_gateways.script(GW_A, 503, refusal)
+    with pytest.raises(RelayError):
+        await client().async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    api = client()
+    assert await api.async_get_devices_list(force_update=True) == "monthly_quota"
+    assert api.errors == {GW_A: "monthly_quota", GW_B: "monthly_quota"}
+    assert len(two_gateways.calls) == 1 and api.quota_available_at
+
+    # A key refresh may use the reserve, and says nothing about onboards.
+    assert GW_B in await client().async_refresh_gateway(GW_B)
+    assert client().quota_available_at
+    two_gateways.script(GW_B, 503, refusal)
+    with pytest.raises(RelayError):
+        await client().async_refresh_gateway(GW_B)
+    with pytest.raises(RelayError) as exc:
+        await client().async_refresh_gateway(GW_A)
+    assert (exc.value.code, exc.value.status) == ("monthly_quota", None)
+    assert exc.value.available_at == client().quota_available_at
+    assert len(two_gateways.calls) == 3
+
+    # A submitted form always asks; an accepted one ends the wait for all.
+    await client().async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    assert client().quota_available_at is None
+    assert await client().async_get_devices_list() == "ok"
+    assert len(two_gateways.calls) == 6
+
+    two_gateways.script(GW_A, 503, refusal)
+    with pytest.raises(RelayError):
+        await client().async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    clock.advance(3 * 86400 + 60)
+    assert await client().async_get_devices_list() == "ok"
 
 
 async def test_verification_unavailable_is_retried_at_the_normal_pace(two_gateways):
@@ -960,19 +1115,29 @@ async def test_withheld_specs_are_not_an_error_and_mark_only_the_empty_children(
     assert_no_secrets(caplog.text)
 
 
-async def test_the_first_key_recovery_after_a_restart_still_gets_the_key(two_gateways):
-    """Broker data lives in memory, so that first recovery is a full onboard."""
-    withhold_specs(two_gateways.gateways[GW_A])
+async def test_the_first_key_recovery_after_a_restart_is_a_light_one(two_gateways):
+    """Broker data lives in memory; the key alone still does not take an onboard,
+    which the monthly quota may refuse while a refresh has a reserve."""
     api = make_api(two_gateways, [GATEWAY_A])
     refresher = relay_support.RelayKeyRefresher(api, interval=0)
 
     assert await refresher.refresh(GW_A) == KEY_A
-    assert [c.path for c in two_gateways.calls] == ["/v1/onboard"]
+    assert [c.path for c in two_gateways.calls] == ["/v1/refresh"]
+    lamp = api.device_list["bf01lampa"]
+    assert (lamp["node_id"], lamp["gateway_id"]) == ("a4c1a001", GW_A)
 
     two_gateways.gateways[GW_A]["local_key"] = "KeyRotated0000000"
     assert await refresher.refresh(GW_A, key_in_use=KEY_A) == "KeyRotated0000000"
     assert two_gateways.calls[-1].path == "/v1/refresh"  # recovery stays light
     assert api.device_list["bf01lampa"]["local_key"] == "KeyRotated0000000"
+
+    # The list for adding a device fills in the names and datapoints.
+    withhold_specs(two_gateways.gateways[GW_A])
+    api._now.advance(11)
+    await api.async_get_devices_list(force_update=True)
+    assert [c.path for c in two_gateways.calls[-2:]] == ["/v1/refresh", "/v1/onboard"]
+    assert api.device_list["bf01lampa"]["name"] == "bf01lampa name"
+    await refresher.refresh(GW_A)
     assert marked(api) == {"bf01lampa", "bf02plugA"}  # a refresh does not clear it
 
 
@@ -983,7 +1148,7 @@ async def test_withheld_specs_are_asked_for_again_at_the_normal_pace(two_gateway
     await api.async_get_devices_list()
 
     api._now.advance(60)
-    await api.async_get_devices_list()  # too soon: no extra calls
+    await api.async_get_devices_list(force_update=True)  # too soon: no extra calls
     assert len(two_gateways.calls) == 1
     api._now.advance(301)
     await api.async_get_devices_list()  # still withheld
@@ -1120,3 +1285,40 @@ async def test_the_shadows_value_does_not_replace_a_known_integer(two_gateways):
     gw["children"][0]["dps_data"] = {"3": dict(spec, type="Enum")}
     await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
     assert api.device_list["bf01lampa"]["dps_data"]["3"]["type"] == "Enum"
+
+
+async def test_the_shadows_value_is_not_added_to_an_untyped_datapoint(two_gateways):
+    """Some datapoints only name their type inside "values"; a "type" of
+    "value" on top of that would lose the range too."""
+    values = json.dumps({"type": "value", "min": 0, "max": 1000, "scale": 1, "step": 5})
+    spec = {"id": 3, "code": "bright_value", "values": values}
+    gw = two_gateways.gateways[GW_A]
+    gw["children"][0]["dps_data"] = {"3": dict(spec)}
+    api = make_api(two_gateways)
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+    wanted = CLOUD_VALUE(1, "brightness", "max")
+    before = get_dp_values("3", api.device_list["bf01lampa"]["dps_data"], wanted)
+    assert before["scale"] == 0.1 and before["max"] == 1000
+
+    withhold_specs(gw)
+    gw["children"][0]["dps_data"] = {"3": dict(spec, type="value")}
+    await api.async_onboard_gateway(GW_A, ACCOUNT_A, TAG_A)
+
+    held = api.device_list["bf01lampa"]["dps_data"]
+    assert "type" not in held["3"]
+    assert get_dp_values("3", held, wanted) == before
+
+
+async def test_a_request_in_flight_is_not_queued_behind(two_gateways):
+    """While the service hangs, each settings opening used to add one more."""
+    two_gateways.delay = 0.5
+    api = make_api(two_gateways, [GATEWAY_A])
+    first = asyncio.create_task(api.async_get_devices_list())
+    await asyncio.sleep(0.05)
+
+    async with asyncio.timeout(0.2):
+        await api.async_get_devices_list(force_update=True)
+
+    assert api.pending == [GW_A]
+    await first
+    assert api.pending == [] and len(two_gateways.calls) == 1

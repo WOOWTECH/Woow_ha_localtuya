@@ -97,18 +97,18 @@ async def async_setup_entry(
                     if dp_conf in entity_config:
                         device.dps_to_request[entity_config[dp_conf]] = None
 
-                entities.append(
-                    entity_class(
-                        device,
-                        dev_entry,
-                        entity_config[CONF_ID],
-                        # we need add_entites_callback in-case we want to add sub-entites, such as electric sensor "phase_a"
-                        add_entites_callback=async_add_entities,
-                    )
+                entity = entity_class(
+                    device,
+                    dev_entry,
+                    entity_config[CONF_ID],
+                    # we need add_entites_callback in-case we want to add sub-entites, such as electric sensor "phase_a"
+                    add_entites_callback=async_add_entities,
                 )
-    # Once the entities have been created, add to the TuyaDevice instance
+                # The device restores its own entities when it connects.
+                device.add_entities([entity])
+                entities.append(entity)
+
     if entities:
-        device.add_entities(entities)
         async_add_entities(entities)
 
         if async_setup_services:
@@ -149,6 +149,9 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
         self._status = {}
         self._state = None
         self._last_state = None
+        # What this entity held when its device started to connect.
+        self._state_before_connect = None
+        self._had_status_before_connect = False
         self._stored_states: State | None = None
         self.hass = device.hass
         self.componet_add_entities: AddEntitiesCallback = kwargs.get(
@@ -239,10 +242,10 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
     def _gateway_link(self) -> dict:
         """The DeviceInfo key that places a sub-device under its gateway."""
         device = self._device
-        if not device.is_subdevice or device.id == device.gateway.id:
+        if not device.is_subdevice or not (gw_id := device.parent_gateway_id):
             return {}
 
-        parent = (DOMAIN, f"local_{device.gateway.id}")
+        parent = (DOMAIN, f"local_{gw_id}")
         if not _HAS_VIA_DEVICE_ID:
             return {"via_device": parent}
 
@@ -346,7 +349,7 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
         Override in subclasses and update entity specific state.
         """
         raw_state = stored_state.attributes.get(ATTR_STATE)
-        if raw_state is not None:
+        if raw_state not in (None, STATE_UNKNOWN):
             self._last_state = raw_state
             self.debug(
                 f"Restoring state for entity: {self.name} - state: {str(self._last_state)}"
@@ -397,6 +400,15 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
 
         return value
 
+    def note_state_before_connect(self) -> None:
+        """Keep the state to restore, before the device reports its own.
+
+        A report reaches the entities through other threads, before or after the
+        restore below runs.
+        """
+        self._state_before_connect = self._state
+        self._had_status_before_connect = str(self._dp_id) in self._status
+
     async def restore_state_when_connected(self) -> None:
         """Restore if restore_on_reconnect is set, or if no status has been yet found.
 
@@ -406,8 +418,9 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
         restore_on_reconnect = self._config.get(CONF_RESTORE_ON_RECONNECT, False)
         passive_entity = self._config.get(CONF_PASSIVE_ENTITY, False)
         dp_id = str(self._dp_id)
+        has_status = self._had_status_before_connect or self._device.reports_dp(dp_id)
 
-        if not restore_on_reconnect and (dp_id in self._status or not passive_entity):
+        if not restore_on_reconnect and (has_status or not passive_entity):
             self.debug(
                 f"Entity {self.name} (DP {self._dp_id}) - Not restoring as restore on reconnect is "
                 + "disabled for this entity and the entity has an initial status "
@@ -415,9 +428,13 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
             )
             return
 
+        if self.hass is None or self._device.is_dp_pending(dp_id):
+            # Disabled in HA, or a newer command is waiting for the device.
+            return
+
         self.debug(f"Attempting to restore state for entity: {self.name}")
         # Attempt to restore the current state - in case reset.
-        restore_state = self._state
+        restore_state = self._state_before_connect
 
         # If no state stored in the entity currently, go from last saved state
         if (restore_state == STATE_UNKNOWN) | (restore_state is None):
@@ -432,6 +449,8 @@ class LocalTuyaEntity(RestoreEntity, pytuya.ContextualLogger):
             else:
                 self.debug("Not a passive entity and no state found - aborting restore")
                 return
+            if restore_state is None:
+                return self.warning("Passive entity without a default value")
 
         self.debug(
             f"Entity {self.name} (DP {self._dp_id}) - Restoring state: {str(restore_state)}"

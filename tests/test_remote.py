@@ -6,9 +6,19 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from homeassistant.core import State
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 
 from . import *
-from .real_ha import _CREATE_TASK, _RUNNING_LOOP
+from .real_ha import (
+    _CREATE_TASK,
+    _RUNNING_LOOP,
+    C1,
+    C2,
+    Interface,
+    running,
+    two_gateways,
+)
+from custom_components.localtuya.core.pytuya import CMDType, TuyaMessage, TuyaProtocol
 from custom_components.localtuya.remote import (
     LocalTuyaRemote,
     DOMAIN as PLATFORM_DOMAIN,
@@ -170,3 +180,58 @@ async def test_learn_ignores_codes_reported_before_it(tmp_path, new_hass):
     await remote.async_learn_command(device="tv", command=["b"], timeout=1)
 
     assert codes_file(tmp_path)["data"] == {"ir1": {"tv": {"b": "PRESSED"}}}
+
+
+async def test_a_second_learn_while_one_runs_is_an_error(tmp_path, new_hass):
+    remote = ir_remote(new_hass(), "ir1")
+    first = asyncio.ensure_future(
+        remote.async_learn_command(device="tv", command=["a"], timeout=1)
+    )
+    while not remote._device.set_dps.called:
+        await asyncio.sleep(0.01)
+
+    with pytest.raises(ServiceValidationError, match="already learning"):
+        await remote.async_learn_command(device="tv", command=["b"], timeout=1)
+
+    report(remote, "CODE")
+    await first
+    assert codes_file(tmp_path)["data"] == {"ir1": {"tv": {"a": "CODE"}}}
+
+
+async def test_the_same_code_twice_is_learned_twice(tmp_path, monkeypatch):
+    """From the blaster's frame to the file, in a running Home Assistant, on a
+    blaster that is not the last device of the entry."""
+    data = two_gateways()
+    for dev_id in (C1, C2):
+        data["devices"][dev_id]["entities"] = [
+            {"platform": "remote", "id": "201", "receive_dp": "202"}
+            | {"friendly_name": dev_id, "entity_category": "None"}
+        ]
+    async with running(tmp_path, monkeypatch, data) as (hass, entry, lan):
+        gateway = next(
+            session.listener
+            for session in lan.sessions
+            if "a4c101" in session.listener.sub_devices
+        )
+        proto = TuyaProtocol("bf00", "0123456789abcdef", 3.5, False, gateway)
+
+        async def press(self, dps, cid=None):
+            if cid == "a4c101" and json.loads(dps["201"])["control"] == "study":
+                body = {"cid": cid, "dps": {"202": "SAME"}}
+                body = json.dumps(body).encode()
+                frame = TuyaMessage(0, CMDType.STATUS, 0, body, 0, True, 0x6699, None)
+                proto.dispatcher._dispatch(frame)
+
+        monkeypatch.setattr(Interface, "set_dps", press, raising=False)
+        ent_reg = er.async_get(hass)
+        entity_id = ent_reg.async_get_entity_id("remote", DOMAIN, f"local_{C1}_201")
+        for command in ("a", "b"):
+            await hass.services.async_call(
+                "remote",
+                "learn_command",
+                {"entity_id": entity_id, "device": "tv", "command": command}
+                | {"timeout": 1},
+                blocking=True,
+            )
+
+        assert codes_file(tmp_path)["data"] == {C1: {"tv": {"a": "SAME", "b": "SAME"}}}

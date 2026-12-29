@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from custom_components import localtuya
-from custom_components.localtuya import coordinator, relay_support
+from custom_components.localtuya import config_flow, coordinator, relay_support
 from custom_components.localtuya.config_flow import ENTRIES_VERSION
 from custom_components.localtuya.const import DOMAIN
 from custom_components.localtuya.core.relay_api import RelayCloudApi, RelayError
@@ -165,6 +165,8 @@ async def running(tmp_path, monkeypatch, data, *, language="en", answer=None):
     monkeypatch.setattr(localtuya.config_flow.pytuya, "connect", connect)
     monkeypatch.setattr(relay_support, "async_get_clientsession", lambda h: Mock())
     monkeypatch.setattr(RelayCloudApi, "_post", post)
+    # No browser to wait for; test_progress_dialog.py puts the real value back.
+    monkeypatch.setattr(config_flow, "PROGRESS_MIN_SECONDS", 0)
 
     (tmp_path / "custom_components").mkdir()
     (tmp_path / "custom_components" / DOMAIN).symlink_to(

@@ -24,6 +24,9 @@ Why the shapes below look the way they do:
   datapoints are kept, the children left without any are marked in
   `device_list`, and every following sync refreshes the key first and then
   asks for the full onboard again.
+* The broker refuses a whole onboard once this month's shared quota is used up,
+  and says when it can be done again. Until then only a submitted form asks. A
+  key refresh has a reserve of its own, so it stops only when it is refused too.
 """
 
 import asyncio
@@ -34,12 +37,14 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 
 from ..const import CONF_GATEWAY_ID, CONF_LOCAL_KEY, CONF_NODE_ID
 
@@ -57,8 +62,10 @@ DEVICES_UPDATE_INTERVAL_FORCED = 10
 # broker's lockout (5 in 15 min lock the gateway for 15 min, even for the right
 # tag). A child that cannot connect forces a list call every few seconds, so
 # without this HA alone would keep its own gateway locked. New values
-# (add_gateway) lift it; explicit onboard/refresh calls are never held back.
+# (add_gateway) lift it; an explicit onboard (a submitted form) is never held back.
 REJECTED_RETRY_INTERVAL = 900
+# How long the key refresh of a failing connection leaves refused values alone.
+REFUSED_REFRESH_INTERVAL = 1800
 
 CONNECT_TIMEOUT = 10
 TOTAL_TIMEOUT = 60
@@ -80,6 +87,8 @@ ERR_LOCKED = "locked"
 ERR_VERIFICATION_UNAVAILABLE = "verification_unavailable"
 ERR_UPSTREAM = "upstream_error"
 ERR_NETWORK = "network"
+# Our name for "verification_unavailable" with this "reason".
+ERR_MONTHLY_QUOTA = "monthly_quota"
 RELAY_ERROR_CODES = frozenset(
     {
         ERR_BAD_REQUEST,
@@ -88,6 +97,7 @@ RELAY_ERROR_CODES = frozenset(
         ERR_VERIFICATION_UNAVAILABLE,
         ERR_UPSTREAM,
         ERR_NETWORK,
+        ERR_MONTHLY_QUOTA,
     }
 )
 # Codes about the three values or their verification, not about the transport:
@@ -99,6 +109,9 @@ _REJECTED_CODES = frozenset(
 # ...and of those, the ones the same values will get again. 503 is not one:
 # the broker could not check (cloud side down), so it is worth asking again.
 _BACKOFF_CODES = frozenset({ERR_BAD_REQUEST, ERR_VERIFICATION_FAILED, ERR_LOCKED})
+
+# The furthest "next month" can be; a later date is a mistake.
+MAX_QUOTA_WAIT = timedelta(days=32)
 
 _USER_AGENT_PRODUCT = "WoowtechHome-LocalTuya"
 _CHILD_FIELDS = (
@@ -131,13 +144,23 @@ class RelayError(Exception):
 
     Only `code` (one of RELAY_ERROR_CODES) and the HTTP status are kept: the
     message is the bare code, so it can be logged or shown without leaking the
-    tag, the account or a key.
+    tag, the account or a key. `retry_in` is set (seconds) when the broker was
+    not asked, because it refused these very values a short while ago, and with
+    `monthly_quota`, where `available_at` is the date to try again.
     """
 
-    def __init__(self, code: str, status: int | None = None):
+    def __init__(
+        self,
+        code: str,
+        status: int | None = None,
+        retry_in: float | None = None,
+        available_at: datetime | None = None,
+    ):
         super().__init__(code)
         self.code = code
         self.status = status
+        self.retry_in = retry_in
+        self.available_at = available_at
 
     def __str__(self) -> str:
         return self.code
@@ -183,9 +206,35 @@ def _error_code(status: int, payload) -> str:
     was never wrong.
     """
     error = payload.get("error") if isinstance(payload, dict) else None
-    if isinstance(error, str) and error in RELAY_ERROR_CODES and error != ERR_NETWORK:
+    if error == ERR_VERIFICATION_UNAVAILABLE:
+        quota = payload.get("reason") == ERR_MONTHLY_QUOTA
+        return ERR_MONTHLY_QUOTA if quota else error
+    if (
+        isinstance(error, str)
+        and error in RELAY_ERROR_CODES
+        and error not in (ERR_NETWORK, ERR_MONTHLY_QUOTA)
+    ):
         return error
     return ERR_UPSTREAM
+
+
+def _quota_available_at(payload: dict, retry_after: str | None) -> datetime:
+    """When a refusal for the monthly quota ends: what the broker says if it is
+    usable, else the next month, once it has begun in every time zone."""
+    now = dt_util.utcnow()
+    try:
+        at = dt_util.parse_datetime(payload["available_at"])
+        at = at if at.tzinfo else at.replace(tzinfo=UTC)
+        if now < at <= now + MAX_QUOTA_WAIT:
+            return at
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    if retry_after and re.fullmatch(r"[0-9]{1,8}", retry_after):
+        wait = timedelta(seconds=int(retry_after))
+        if timedelta(0) < wait <= MAX_QUOTA_WAIT:
+            return now + wait
+    month = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
+    return month.replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 @dataclass
@@ -267,13 +316,19 @@ def _keep_known_datapoints(new: _GatewayState, old: _GatewayState) -> None:
             merged[dp] = {**known, **fresh} if both else fresh
             # Without the specs an integer is typed "value", which the entity
             # setup does not read: it would lose min, max, step and scale.
-            if both and known.get("type") == "Integer" and fresh.get("type") == "value":
-                merged[dp]["type"] = "Integer"
+            if both and fresh.get("type") == "value":
+                if not known.get("type"):
+                    del merged[dp]["type"]  # its "values" said what it is
+                elif known["type"] == "Integer":
+                    merged[dp]["type"] = "Integer"
         child["dps_data"] = merged
 
 
 class RelayCloudApi:
     """TuyaCloudApi look-alike backed by the key broker, for several gateways."""
+
+    # The broker reports each child's DP ids, so a child may be asked by DP id.
+    queries_by_dp_id = True
 
     def __init__(
         self,
@@ -283,6 +338,8 @@ class RelayCloudApi:
         user_agent: str | None = None,
         *,
         timeout: aiohttp.ClientTimeout | None = None,
+        refused: dict[tuple, float] | None = None,
+        quota: dict[tuple, tuple[float, datetime]] | None = None,
     ):
         if isinstance(session_or_hass, HomeAssistant):
             self._hass = session_or_hass
@@ -299,6 +356,12 @@ class RelayCloudApi:
             total=TOTAL_TIMEOUT, connect=CONNECT_TIMEOUT
         )
         self._now = time.monotonic
+        # When the broker last refused these values. The caller may pass one dict
+        # to every client it makes, so that a reload does not ask the same again.
+        self._refused = {} if refused is None else refused
+        # Likewise {(address, path): (when to ask again, the date to show)}, set
+        # while the shared monthly quota is used up.
+        self._quota = {} if quota is None else quota
 
         # Public surface shared with TuyaCloudApi. Mutated in place, never
         # rebound, so a reference taken by a caller stays valid.
@@ -308,6 +371,8 @@ class RelayCloudApi:
         self._gateways: dict[str, dict] = {}
         self._state: dict[str, _GatewayState] = {}
         self._errors: dict[str, str] = {}
+        # Answers applied so far: a change says the service works again.
+        self.successes = 0
         self._last_attempt: dict[str, float] = {}
         # Kept even after remove_gateway(): a request still in flight holds the
         # old lock, and a fresh one would let a re-added gateway run beside it.
@@ -328,6 +393,17 @@ class RelayCloudApi:
     def errors(self) -> dict[str, str]:
         """Last error code per gateway id; a gateway that works has no entry."""
         return dict(self._errors)
+
+    @property
+    def pending(self) -> list[str]:
+        """Ids of the gateways with a request on its way."""
+        return [g for g in self._gateways if self._lock_for(g).locked()]
+
+    async def async_wait_idle(self) -> None:
+        """Return once the requests on their way are answered; asks nothing."""
+        for gateway_id in list(self._gateways):
+            async with self._lock_for(gateway_id):
+                pass
 
     @staticmethod
     def _clean(gateway_id: str, account: str, tag: str) -> dict:
@@ -433,6 +509,10 @@ class RelayCloudApi:
             ):
                 return payload
             code = _error_code(status, payload)
+            if code == ERR_MONTHLY_QUOTA:
+                at = _quota_available_at(payload, resp.headers.get("Retry-After"))
+                left = (at - dt_util.utcnow()).total_seconds()
+                raise RelayError(code, status, retry_in=left, available_at=at)
             if status == 403 and payload is None:
                 _LOGGER.warning(
                     "The key broker address answered 403 without a JSON body; "
@@ -448,6 +528,58 @@ class RelayCloudApi:
                 continue
             raise RelayError(code, status)
         raise RelayError(ERR_NETWORK)  # pragma: no cover - loop always returns/raises
+
+    def _refusal_key(self, creds: dict) -> tuple:
+        return (self._base_url, creds["gateway_id"], creds["account"], creds["tag"])
+
+    async def _ask(self, path: str, creds: dict) -> dict:
+        """_post, remembering whether the broker refused these values."""
+        key = self._refusal_key(creds)
+        try:
+            payload = await self._post(path, creds)
+        except RelayError as ex:
+            if ex.code == ERR_VERIFICATION_FAILED:
+                self._refused[key] = self._now()
+            elif ex.code == ERR_MONTHLY_QUOTA:
+                hold = (self._now() + ex.retry_in, ex.available_at)
+                self._quota[(self._base_url, ONBOARD_PATH)] = hold
+                if path == REFRESH_PATH:  # its reserve is gone as well
+                    self._quota[(self._base_url, REFRESH_PATH)] = hold
+            raise
+        self._refused.pop(key, None)
+        self._quota.pop((self._base_url, REFRESH_PATH), None)
+        if path == ONBOARD_PATH:
+            self._quota.pop((self._base_url, ONBOARD_PATH), None)
+        return payload
+
+    def _quota_hold(self, path: str) -> tuple[float, datetime] | None:
+        hold = self._quota.get((self._base_url, path))
+        return hold if hold and hold[0] > self._now() else None
+
+    @property
+    def quota_available_at(self) -> datetime | None:
+        """When an onboard can be asked for again; None if the quota is not used up."""
+        hold = self._quota_hold(ONBOARD_PATH)
+        return hold and hold[1]
+
+    def _hold_back_quota(self, path: str) -> None:
+        """Raise the refusal again while the monthly quota is used up; no request."""
+        if hold := self._quota_hold(path):
+            raise RelayError(
+                ERR_MONTHLY_QUOTA,
+                retry_in=hold[0] - self._now(),
+                available_at=hold[1],
+            )
+
+    def _hold_back(self, creds: dict, interval: float) -> None:
+        """Raise the refusal again if it is younger than `interval`; no request.
+
+        The caller holds the gateway lock, or two paths could both ask.
+        """
+        at = self._refused.get(self._refusal_key(creds))
+        if at is not None and (left := at + interval - self._now()) > 0:
+            self._errors.setdefault(creds["gateway_id"], ERR_VERIFICATION_FAILED)
+            raise RelayError(ERR_VERIFICATION_FAILED, retry_in=left)
 
     # ------------------------------------------------------------------
     # Applying answers
@@ -469,6 +601,7 @@ class RelayCloudApi:
                     _short_hash(gateway_id),
                 )
         self._state[gateway_id] = state
+        self.successes += 1
         if clear_error and self._errors.pop(gateway_id, None) is not None:
             _LOGGER.info("Key broker: gateway %s works again", _short_hash(gateway_id))
         self._rebuild()
@@ -515,8 +648,11 @@ class RelayCloudApi:
 
     @staticmethod
     def _state_from_refresh(
-        gateway_id: str, payload: dict, old: _GatewayState
+        gateway_id: str, payload: dict, old: _GatewayState | None
     ) -> _GatewayState:
+        if old is None:  # e.g. after a restart: every child is a placeholder
+            blank = {"category": None, "online": None, CONF_GATEWAY_ID: None}
+            old = _GatewayState({"id": gateway_id, "name": gateway_id, **blank}, {})
         gateway, rows = _parse_gateway_core(gateway_id, payload)
         key = gateway[CONF_LOCAL_KEY]
         gw_dev = dict(old.gateway, **{CONF_LOCAL_KEY: key})
@@ -595,15 +731,12 @@ class RelayCloudApi:
 
         Caller holds the gateway lock. Raises RelayError.
         """
-        payload = await self._post(path, creds)
+        payload = await self._ask(path, creds)
         if path == ONBOARD_PATH:
             state = self._state_from_onboard(gateway_id, payload, creds["tag"])
-        elif (old := self._state.get(gateway_id)) is not None:
-            state = self._state_from_refresh(gateway_id, payload, old)
         else:
-            # Removed (and re-added) while in flight: there is nothing left to
-            # merge a light answer into; the next sync onboards from scratch.
-            return
+            old = self._state.get(gateway_id)
+            state = self._state_from_refresh(gateway_id, payload, old)
         if self._current(gateway_id, creds):
             unfinished = bool(state.incomplete) or state.specs_unavailable
             self._store(
@@ -620,6 +753,9 @@ class RelayCloudApi:
         elif gateway_id not in self._state:
             # Never answered (e.g. HA came up before the network): try sooner.
             wait = min(interval, DEVICES_UPDATE_INTERVAL_FORCED)
+        elif self._state[gateway_id].specs_unavailable:
+            # Another full onboard each time, and those answers are not cached.
+            wait = DEVICES_UPDATE_INTERVAL
         else:
             wait = interval
         return self._now() - last >= wait
@@ -638,7 +774,7 @@ class RelayCloudApi:
         gid = creds["gateway_id"]
         async with self._lock_for(gid):
             try:
-                payload = await self._post(ONBOARD_PATH, creds)
+                payload = await self._ask(ONBOARD_PATH, creds)
                 state = self._state_from_onboard(gid, payload, creds["tag"])
             except RelayError as ex:
                 if self._current(gid, creds):
@@ -654,19 +790,21 @@ class RelayCloudApi:
     async def async_refresh_gateway(self, gateway_id: str) -> dict[str, dict]:
         """Lightweight refresh: current local key and child membership.
 
-        Not paced (the caller decides when), but it does count for the pacing
-        of async_get_devices_list. A gateway never onboarded gets a full
-        onboard instead. Children that were not known get id + node_id only
+        Not paced (the caller decides when), except that values the broker just
+        refused are not sent again, nor anything while the month's quota is used
+        up; it does count for the pacing of async_get_devices_list. Children
+        that were not known (all of them after a restart) get id + node_id only
         until the next onboard (async_get_devices_list does that). Returns this
         gateway's devices; raises RelayError (bad_request if not configured).
         """
         async with self._lock_for(gateway_id):
             if (creds := self._gateways.get(gateway_id)) is None:
                 raise RelayError(ERR_BAD_REQUEST)
-            self._last_attempt[gateway_id] = self._now()
-            path = REFRESH_PATH if gateway_id in self._state else ONBOARD_PATH
+            self._hold_back(creds, REFUSED_REFRESH_INTERVAL)
             try:
-                await self._call(path, gateway_id, creds)
+                self._hold_back_quota(REFRESH_PATH)
+                self._last_attempt[gateway_id] = self._now()
+                await self._call(REFRESH_PATH, gateway_id, creds)
             except RelayError as ex:
                 self._fail(gateway_id, creds, ex.code)
                 raise
@@ -674,12 +812,20 @@ class RelayCloudApi:
 
     async def _sync_gateway(self, gateway_id: str, interval: int) -> None:
         """Bring one gateway up to date; never raises (errors go to `errors`)."""
-        async with self._lock_for(gateway_id):
+        lock = self._lock_for(gateway_id)
+        if lock.locked():
+            # A request is on its way: while the service hangs, one queued
+            # behind it would keep diagnostics and the settings waiting too.
+            return
+        async with lock:
             creds = self._gateways.get(gateway_id)
             if creds is None or not self._due(gateway_id, interval):
                 return
-            self._last_attempt[gateway_id] = self._now()
             try:
+                self._hold_back(creds, REJECTED_RETRY_INTERVAL)
+                # The list is for adding devices, which takes an onboard.
+                self._hold_back_quota(ONBOARD_PATH)
+                self._last_attempt[gateway_id] = self._now()
                 if gateway_id not in self._state:
                     await self._call(ONBOARD_PATH, gateway_id, creds)
                 else:

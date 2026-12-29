@@ -76,7 +76,8 @@ def flow_schema(dps):
         vol.Optional(CONF_MODE_DP): col_to_select(dps, is_dps=True),
         vol.Optional(CONF_MODES, default={}): ObjectSelector(),
         vol.Optional(CONF_TEMPERATURE_UNIT): col_to_select(
-            [TEMPERATURE_CELSIUS, TEMPERATURE_FAHRENHEIT]
+            [TEMPERATURE_CELSIUS, TEMPERATURE_FAHRENHEIT],
+            translation_key="temperature_unit",
         ),
     }
 

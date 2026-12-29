@@ -81,13 +81,12 @@ class LocalTuyaNumber(LocalTuyaEntity, NumberEntity):
         # Override standard default value handling to cast to a float
         default_value = self._config.get(CONF_DEFAULT_VALUE)
         if default_value is not None:
-            self._default_value = float(default_value)
+            self._default_value = int(float(default_value))
 
     @property
     def native_value(self) -> float:
         """Return sensor state."""
-        self._state = self.scale(self._state)
-        return self._state
+        return self.scale(self._state)
 
     @property
     def native_min_value(self) -> float:
@@ -124,10 +123,19 @@ class LocalTuyaNumber(LocalTuyaEntity, NumberEntity):
 
         await self._device.set_dp(int(value), self._dp_id)
 
-    # Default value is the minimum value
+    def status_restored(self, stored_state):
+        """Device status was restored."""
+        super().status_restored(stored_state)
+        if self._last_state is None or isinstance(self._last_state, int):
+            return
+        # Earlier releases stored the scaled value as the device's own.
+        value = float(self._last_state) - (self._config.get(CONF_OFFSET) or 0)
+        self._last_state = round(value / (self._config.get(CONF_SCALING) or 1))
+
+    # Default value is the minimum value, unscaled: it is sent to the device
     def entity_default_value(self):
         """Return the minimum value as the default for this entity type."""
-        return self._min_value
+        return int(self._config.get(CONF_MIN_VALUE, DEFAULT_MIN))
 
 
 async_setup_entry = partial(async_setup_entry, DOMAIN, LocalTuyaNumber, flow_schema)

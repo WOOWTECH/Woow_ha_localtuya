@@ -17,15 +17,17 @@
             "empty_dps": "Connection to device succeeded but no datapoints could be found. Please try set-up again. If problem persists, create a new issue (including debug logs).",
             "verification_failed": "The ID, account or tag does not match.",
             "locked": "Too many attempts. Try again in 15 minutes.",
+            "monthly_quota": "This month's shared quota is used up, so nothing was linked or changed. Devices already set up keep working at home. Please do the link again after {available}.",
             "verification_unavailable": "The verification service is temporarily unavailable. Try again later.",
-            "upstream_error": "The cloud service did not answer properly. Try again later.",
+            "upstream_error": "The cloud service did not answer properly. Try again later. If it keeps happening, contact whoever runs the key service.",
             "network_error": "Cannot reach the key service. Check this Home Assistant's internet connection and the service address.",
             "invalid_input": "Check the entries: the gateway ID and the tag are letters and digits only (the tag has 12 to 32 characters), and the account is your email or phone number.",
             "invalid_host": "Enter the gateway's IP address on your network, for example 192.168.1.50.",
             "invalid_relay_url": "Enter a full web address starting with https://.",
             "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
             "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
-            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Restart the gateway and try again. If it keeps happening, this gateway model cannot be added with the key service yet; please report it.",
+            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), and none of its sub-devices returned a state either, so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Operate one of its mains-powered sub-devices (or restart the gateway) and try again. If it keeps happening, this gateway model cannot be added with the key service; please report it.",
+            "gateway_no_status_specs": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant has to ask one of its sub-devices to confirm the key. That needs their data points, which the cloud did not provide: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. The gateway was not added. Try again later. If it keeps happening, contact whoever runs the key service.",
             "children_in_other_entry": "All {skipped} sub-devices of this gateway are already set up in another woowtech home entry, so there is nothing to add. To move them to the key service, delete that entry (or delete those sub-devices from their device pages), then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
             "no_devices_added": "No sub-device could be added from this gateway; the list above says why for each one. Press a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
             "no_devices_added_specs": "The gateway was verified, but the cloud did not provide the data points of its sub-devices, so none could be added. The cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Try again later. If it keeps happening, contact whoever runs the key service. Each sub-device is listed above.",
@@ -71,6 +73,13 @@
                     }
                 }
             },
+            "gateway_quota": {
+                "title": "Shared quota used up",
+                "description": "This month's shared quota is used up, so the last gateway was not linked. The gateways accepted before it can be saved now with Finish. Please add the last one after {available}, from this integration's settings.",
+                "menu_options": {
+                    "finish": "Finish"
+                }
+            },
             "gateway_added": {
                 "title": "Gateway added",
                 "description": "{gateway}: {added} sub-devices added, {skipped} already configured, {failed} failed.{details}\n\nAdd another gateway?",
@@ -87,6 +96,7 @@
     "options": {
         "abort": {
             "already_configured": "This account has already been configured.",
+            "entry_not_loaded": "woowtech home is not running at the moment, most likely because it is applying a change. Close this window, wait a few seconds and open it again. If it stays like this, check that the integration is enabled.",
             "device_success": "Device {dev_name} successfully {action}.",
             "no_entities": "Cannot remove all entities from a device.\nIf you want to delete a device: Browse to `Devices & services` menu, search for your device in `Devices` tab, click the 3 dots in the `Device info` frame, and press the `Delete` button."
         },
@@ -106,20 +116,29 @@
             "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list.",
             "verification_failed": "The ID, account or tag does not match.",
             "locked": "Too many attempts. Try again in 15 minutes.",
+            "monthly_quota": "This month's shared quota is used up, so nothing was linked or changed. Devices already set up keep working at home. Please do the link again after {available}.",
+            "monthly_quota_list": "This month's shared quota is used up, so sub-devices newly paired in the App cannot be added now. Devices already set up keep working at home. Please try again after {available}.",
             "verification_unavailable": "The verification service is temporarily unavailable. Try again later.",
-            "upstream_error": "The cloud service did not answer properly. Try again later.",
+            "upstream_error": "The cloud service did not answer properly. Try again later. If it keeps happening, contact whoever runs the key service.",
+            "cloud_pending": "The key service has not answered yet, so this list may be incomplete. Close this window and choose this item again in a minute.",
+            "cloud_list_refused": "The key service did not accept a gateway's account or name tag, so sub-devices added to that gateway later are not listed. This is expected once the tag has been taken off the gateway name. To list them, use Add or update a gateway.",
             "network_error": "Cannot reach the key service. Check this Home Assistant's internet connection and the service address.",
             "invalid_input": "Check the entries: the gateway ID and the tag are letters and digits only (the tag has 12 to 32 characters), and the account is your email or phone number.",
             "invalid_host": "Enter the gateway's IP address on your network, for example 192.168.1.50.",
             "invalid_relay_url": "Enter a full web address starting with https://.",
             "gateway_unreachable": "Cannot connect to a gateway at that IP. Check the IP, and that Home Assistant and the gateway are on the same network.",
             "wrong_device_at_ip": "The device at that IP is not this gateway. Check the IP.",
-            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Restart the gateway and try again. If it keeps happening, this gateway model cannot be added with the key service yet; please report it.",
+            "invalid_key": "A local key has exactly 16 characters: letters, digits and symbols. Type it again.",
+            "key_unchanged": "This is the key already saved for this gateway and all its sub-devices, so nothing was changed.",
+            "key_not_accepted": "The gateway did not accept this key, so nothing was saved. Check every character, including upper and lower case, and that the key is from after the gateway was last paired. If the key is right, check that the gateway still has this IP address, restart it and try again.",
+            "key_not_checked": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), and none of its sub-devices returned a state, so the key could not be checked and nothing was saved. Operate one of its mains-powered sub-devices and try again.",
+            "gateway_no_status": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), and none of its sub-devices returned a state either, so Home Assistant could not confirm it holds this gateway's key, and did not add it. The IP address may well be right. Operate one of its mains-powered sub-devices (or restart the gateway) and try again. If it keeps happening, this gateway model cannot be added with the key service; please report it.",
+            "gateway_no_status_specs": "This gateway answered \"data unvalid\" to the status request (protocol 3.3), so Home Assistant has to ask one of its sub-devices to confirm the key. That needs their data points, which the cloud did not provide: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. The gateway was not added. Try again later. If it keeps happening, contact whoever runs the key service.",
             "children_in_other_entry": "All {skipped} sub-devices of this gateway are already set up in another woowtech home entry, so there is nothing to add. To move them to the key service, delete that entry (or delete those sub-devices from their device pages), then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
             "children_under_other_gateway": "All {skipped} sub-devices of this gateway are already set up under another gateway in this entry, for example because the gateway was replaced. Delete those sub-devices from their device pages, then add this gateway again. Entity settings you changed by hand are not carried over, so check your automations afterwards.",
             "no_devices_added": "No sub-device could be added from this gateway; the list above says why for each one. Press a button on each sub-device (or power-cycle the gateway) so they report once, then try again.",
             "no_devices_added_specs": "The gateway was verified, but the cloud did not provide the data points of its sub-devices, so none could be added. The cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Try again later. If it keeps happening, contact whoever runs the key service. Each sub-device is listed above.",
-            "specs_unavailable": "The cloud did not provide the data points of this device: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Close this window, wait 5 minutes, then open the settings again."
+            "specs_unavailable": "The cloud did not provide the data points of this device: the cloud quota may be used up, the cloud plan may have expired, or the cloud may be busy. Close this window, wait 5 minutes, then choose this item again."
         },
         "step": {
             "yaml_import": {
@@ -134,7 +153,9 @@
                     "edit_device": "Reconfigure existing device",
                     "configure_cloud": "Manage Cloud API account",
                     "add_gateway": "Onboard a gateway and all its sub-devices (by IP)",
-                    "add_relay_gateway": "Add or update a gateway"
+                    "add_relay_gateway": "Add or update a gateway",
+                    "gateway_key": "Enter a gateway's new key by hand",
+                    "remove_relay_gateway": "Remove a gateway"
                 }
             },
             "add_device": {
@@ -164,14 +185,6 @@
                     "no_cloud": "Disable Cloud API?"
                 }
             },
-            "confirm": {
-                "title": "Confirmation",
-                "description": "{message}"
-            },
-            "confirm_none_added": {
-                "title": "Nothing was added",
-                "description": "No device could be added.\nFailed: {failed}{failed_list}"
-            },
             "configure_device": {
                 "title": "Configure device connectivity",
                 "description": "Configure any device details{for_device} that are empty (if any) to allow woowtech home to connect to the device.",
@@ -182,7 +195,7 @@
                     "local_key": "Local Key",
                     "node_id": "(Optional) Sub-devices Node Id",
                     "protocol_version": "Protocol Version",
-                    "enable_debug": "Enable debug (must be manually enabled in `configuration.yaml` too)",
+                    "enable_debug": "Enable debug (must be manually enabled in configuration.yaml too)",
                     "scan_interval": "(Optional) Scan interval in seconds, if not scanning automatically",
                     "entities": "Configured entities (uncheck to delete)",
                     "add_entities": "Add new entity(s)",
@@ -378,16 +391,206 @@
             "relay_gateway_confirm": {
                 "title": "Save the gateway",
                 "description": "{gateway}: {added} sub-devices will be added, {skipped} already configured, {failed} failed.{details}\n\nPress Submit to save."
+            },
+            "confirm_devices": {
+                "title": "Add the devices",
+                "description": "Devices that can be added: {added}{added_list}\nFailed: {failed}{failed_list}\n\nPress Submit to add the devices."
+            },
+            "confirm_gateway": {
+                "title": "Add the sub-devices",
+                "description": "Gateway {gateway}, id {gw_id}, protocol {version}.\nSub-devices that can be added: {added}{added_list}\nFailed: {failed}{failed_list}\nAlready configured (skipped): {skipped}\n\nPress Submit to add the devices."
+            },
+            "confirm_nothing": {
+                "title": "Nothing to add",
+                "description": "Gateway {gateway}, id {gw_id}, protocol {version}.\nFailed: {failed}{failed_list}\nAlready configured (skipped): {skipped}\n\nNothing to add. Press a button on each sub-device (or power-cycle the gateway) so they report once, then retry."
+            },
+            "confirm_none_added": {
+                "title": "Nothing was added",
+                "description": "No device could be added.\nFailed: {failed}{failed_list}"
+            },
+            "gateway_key": {
+                "title": "Enter a gateway's new key by hand",
+                "description": "For a gateway that was paired again while the key service or the cloud cannot give its new key. Home Assistant tries the key on the gateway first and saves it only if the gateway accepts it, for the gateway and all its sub-devices at once. The key is not sent to the key service or the cloud. If the key service works, use Add or update a gateway instead.",
+                "data": {
+                    "gateway_id": "Gateway (IP address and device ID)",
+                    "local_key": "New local key (16 characters)"
+                }
+            },
+            "remove_relay_gateway": {
+                "title": "Remove a gateway",
+                "description": "Choose the gateway to remove. You will see what goes with it before anything is removed.",
+                "data": {
+                    "gateway_id": "Gateway (IP address and device ID)"
+                }
+            },
+            "relay_gateway_remove": {
+                "title": "Remove this gateway?",
+                "description": "{gateway}\n\nPressing Submit removes this gateway's saved account, name tag and IP address, and its {count} sub-devices with all their entities.{details}\nOther gateways are not changed. Automations that use these entities will stop working. To get the sub-devices back, add the gateway again with its four details."
             }
         },
         "progress": {
+            "check_gateway_key": "Trying the key on the gateway. This can take a minute or two.",
             "onboard_gateway": "Contacting the gateway and reading every sub-device. A hub with many children answers slowly, so this can take several minutes."
         }
     },
     "title": "woowtech home",
+    "device": {
+        "gateway": {
+            "name": "Gateway {host}"
+        }
+    },
+    "selector": {
+        "platform": {
+            "options": {
+                "alarm_control_panel": "Alarm Control Panel",
+                "binary_sensor": "Binary Sensor",
+                "button": "Button",
+                "climate": "Climate",
+                "cover": "Cover",
+                "fan": "Fan",
+                "humidifier": "Humidifier",
+                "light": "Light",
+                "lock": "Lock",
+                "number": "Number",
+                "remote": "Remote",
+                "select": "Select",
+                "sensor": "Sensor",
+                "siren": "Siren",
+                "switch": "Switch",
+                "vacuum": "Vacuum",
+                "water_heater": "Water Heater"
+            }
+        },
+        "cover_commands": {
+            "options": {
+                "open_close_stop": "Open, Close and Stop",
+                "open_close_continue": "Open, Close and Continue",
+                "on_off_stop": "ON, OFF and Stop",
+                "fz_zz_stop": "fz, zz and Stop",
+                "zz_fz_stop": "zz, fz and Stop",
+                "1_2_3": "1, 2 and 3",
+                "0_1_2": "0, 1 and 2"
+            }
+        },
+        "cover_positioning": {
+            "options": {
+                "none": "Neither",
+                "position": "Set Position",
+                "timed": "Time Based"
+            }
+        },
+        "color_mode_set": {
+            "options": {
+                "0": "Colour, Music, Scene and White",
+                "1": "Manual, Music, Scene and White"
+            }
+        },
+        "state_class": {
+            "options": {
+                "measurement": "Measurement",
+                "measurement_angle": "Measurement angle",
+                "total": "Total",
+                "total_increasing": "Total increasing"
+            }
+        },
+        "temperature_unit": {
+            "options": {
+                "celsius": "Celsius (°C)",
+                "fahrenheit": "Fahrenheit (°F)"
+            }
+        },
+        "protocol_version": {
+            "options": {
+                "auto": "Auto"
+            }
+        },
+        "region": {
+            "options": {
+                "eu": "Central Europe Data Center",
+                "cn": "China Data Center",
+                "ea": "Eastern America Data Center",
+                "in": "India Data Center",
+                "us": "Western America Data Center",
+                "we": "Western Europe Data Center",
+                "sg": "Singapore Data Center"
+            }
+        }
+    },
     "exceptions": {
+        "unit_target_c_current_f": {
+            "message": "Target Temperature: °C | Current Temperature °F"
+        },
+        "unit_current_c_target_f": {
+            "message": "Current Temperature °C | Target Temperature: °F"
+        },
+        "reason_empty_dps": {
+            "message": "No data points received; wake the device and try again."
+        },
+        "reason_timeout": {
+            "message": "The device did not respond in time; check its connection and try again."
+        },
+        "reason_cannot_connect": {
+            "message": "Cannot connect to the device through this gateway."
+        },
+        "reason_invalid_auth": {
+            "message": "The device did not accept the local key."
+        },
+        "reason_read_failed": {
+            "message": "The device data could not be read."
+        },
+        "reason_invalid_metadata": {
+            "message": "The device specifications could not be mapped to entities."
+        },
+        "reason_no_entity_mapping": {
+            "message": "No supported entity definition matches this device's data points."
+        },
         "reason_specs_unavailable": {
             "message": "The cloud did not provide the data points (quota used up, plan expired or cloud busy); try again later."
+        },
+        "node": {
+            "message": "node"
+        },
+        "sub_device": {
+            "message": "Sub Device"
+        },
+        "add_manually": {
+            "message": "Add Device Manually"
+        },
+        "for_device": {
+            "message": "for device `{device}`"
+        },
+        "for_sub_device": {
+            "message": "for sub-device `{device}` (node {node})"
+        },
+        "new_key_note": {
+            "message": "NOTE: a new local_key has been retrieved using cloud API"
+        },
+        "auto_no_cloud": {
+            "message": "This feature requires cloud API setup for now"
+        },
+        "auto_not_found": {
+            "message": "Couldn't find your device in the cloud account you using"
+        },
+        "auto_no_category": {
+            "message": "Your device category isn't supported"
+        },
+        "auto_no_data": {
+            "message": "Couldn't find the data for your device category: {category}."
+        },
+        "an_entity": {
+            "message": "an entity"
+        },
+        "entity_with_dp": {
+            "message": "entity with DP {dp}"
+        },
+        "category_none": {
+            "message": "None"
+        },
+        "category_configuration": {
+            "message": "Configuration"
+        },
+        "category_diagnostic": {
+            "message": "Diagnostic"
         }
     }
 }

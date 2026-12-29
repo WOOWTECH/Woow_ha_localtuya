@@ -61,6 +61,10 @@ class LocalTuyaSwitch(LocalTuyaEntity, SwitchEntity):
         super().__init__(device, config_entry, switchid, _LOGGER, **kwargs)
         self._state = None
 
+        # The setting is a text; the device takes a boolean.
+        if isinstance(self._default_value, str):
+            self._default_value = self._default_value.lower() in ("true", "on", "1")
+
     @property
     def is_on(self):
         """Check if Tuya switch is on."""

@@ -92,7 +92,7 @@ class LocalTuyaSelect(LocalTuyaEntity, SelectEntity):
     # Default value is the first option
     def entity_default_value(self):
         """Return the first option as the default value for this entity type."""
-        return self._options.names[0]
+        return next(iter(self._options.values), None)
 
 
 async_setup_entry = partial(async_setup_entry, DOMAIN, LocalTuyaSelect, flow_schema)

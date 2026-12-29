@@ -187,7 +187,9 @@ def flow_schema(dps):
             vol.Coerce(int), vol.Range(min=0, max=10000)
         ),
         vol.Optional(CONF_COLOR_MODE): col_to_select(dps, is_dps=True),
-        vol.Required(CONF_COLOR_MODE_SET, default="0"): col_to_select(MODES_SET),
+        vol.Required(CONF_COLOR_MODE_SET, default="0"): col_to_select(
+            MODES_SET, translation_key="color_mode_set"
+        ),
         vol.Optional(CONF_COLOR): col_to_select(dps, is_dps=True),
         vol.Optional(CONF_COLOR_TEMP_MIN_KELVIN, default=DEFAULT_MIN_KELVIN): vol.All(
             vol.Coerce(int), vol.Range(min=1500, max=8000)

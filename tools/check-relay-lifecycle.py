@@ -127,11 +127,12 @@ async def settle(hass):
 
 
 def assert_linked_to_gateway(hass, entry):
-    """One child lends its id to the gateway connection; the other hangs off it."""
+    """The gateway has a device of its own and both children hang off it."""
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-    linked = [d for d in devices if d.via_device_id]
-    assert len(devices) == 2 and len(linked) == 1, devices
-    assert linked[0].via_device_id in {d.id for d in devices if d is not linked[0]}
+    (gateway,) = [d for d in devices if not d.via_device_id]
+    assert ("localtuya", "local_fixturegateway0001") in gateway.identifiers, gateway
+    linked = [d.via_device_id for d in devices if d is not gateway]
+    assert linked == [gateway.id, gateway.id], devices
 
 
 async def rename_entities(hass, entity_ids):
