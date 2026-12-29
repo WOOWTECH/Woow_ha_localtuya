@@ -16,6 +16,7 @@ from homeassistant.const import CONF_ID, CONF_DEVICES, CONF_HOST, CONF_DEVICE_ID
 from homeassistant.helpers.event import async_track_time_interval, async_call_later
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
+    async_dispatcher_send,
     dispatcher_send,
 )
 
@@ -52,6 +53,10 @@ RECONNECT_MAX_INTERVAL = timedelta(seconds=60)
 RECONNECT_HUB_MAX_INTERVAL = timedelta(seconds=10)
 # Seconds to wait between the immediate connect retries of one connect cycle.
 CONNECT_RETRY_DELAY = 1.5
+# Relay mode: ask for the gateway's key after this many connections in a row whose
+# 3.4/3.5 session handshake failed. A hub already serving its maximum number of
+# clients fails it too, so one failure is not enough.
+HANDSHAKE_FAILURES_BEFORE_REFRESH = 3
 # How long a sub-device that does not answer holds back the next one.
 SUBDEVICE_CONNECT_STAGGER = 3
 # Subdevice: Offline events before disconnecting the device, around 5 minutes
@@ -139,11 +144,15 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self._task_connect: asyncio.Task | None = None
         self._task_reconnect: asyncio.Task | None = None
         self._task_shutdown_entities: asyncio.Task | None = None
+        self._task_key_refresh: asyncio.Task | None = None
+        self._handshake_failures = 0
         self._task_key_check: asyncio.Task | None = None
         self._unsub_refresh: CALLBACK_TYPE | None = None
         self._unsub_new_entity: CALLBACK_TYPE | None = None
 
         self._entities = []
+        # The DPs the device returned to the status query of this connection.
+        self._reported_dps: dict = {}
 
         self._default_reset_dpids: list | None = None
         dev = self._device_config
@@ -189,6 +198,11 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         return self._node_id and not self._fake_gateway
 
     @property
+    def parent_gateway_id(self) -> str | None:
+        """Tuya id of the gateway device this one is shown under, if any."""
+        return relay_support.parent_gateway_id(self._entry.data, self.id)
+
+    @property
     def is_sleep(self):
         """Return whether the device is sleep or not."""
         if (device_sleep := self._device_config.sleep_time) > 0:
@@ -209,6 +223,14 @@ class TuyaDevice(TuyaListener, ContextualLogger):
     def add_entities(self, entities):
         """Set the entities associated with this device."""
         self._entities.extend(entities)
+
+    def reports_dp(self, dp_id: str) -> bool:
+        """Return whether the device returned this DP when it connected."""
+        return dp_id in self._reported_dps
+
+    def is_dp_pending(self, dp_id: str) -> bool:
+        """Return whether a command for this DP waits for the device."""
+        return dp_id in map(str, self._pending_status)
 
     async def async_connect(self, _now=None) -> None:
         """Connect to device if not already connected."""
@@ -280,6 +302,9 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
     async def _make_connection(self):
         """Subscribe localtuya entity events."""
+        for entity in self._entities:
+            entity.note_state_before_connect()
+
         if self.is_sleep and not self._status:
             self.status_updated(RESTORE_STATES)
 
@@ -287,6 +312,8 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         retry = 0
         max_retries = 3
         update_localkey = False
+        # The socket this attempt opened; a disconnect clears self._interface.
+        own_interface = None
 
         self.debug(f"Trying to connect to: {host}...", force=True)
         # Connect to the device, interface should be connected for next steps.
@@ -318,10 +345,22 @@ class TuyaDevice(TuyaListener, ContextualLogger):
                         self._device_config.enable_debug,
                         self,
                     )
+                    own_interface = self._interface
                     self._interface.enable_debug(
                         self._device_config.enable_debug, self.friendly_name
                     )
-                self._interface.add_dps_to_request(self.dps_to_request)
+                # Not a write-only one (an IR sender): it has no state to ask for.
+                # The hub holder borrows a child's config, so it registers none.
+                if (
+                    self.is_subdevice
+                    and not self.is_write_only
+                    and self._queries_by_dp_id()
+                ):
+                    self._interface.add_dps_to_request(
+                        self.dps_to_request, self._node_id
+                    )
+                else:
+                    self._interface.add_dps_to_request(self.dps_to_request)
                 break  # Succeed break while loop
             except asyncio.CancelledError:
                 await self.abort_connect()
@@ -382,6 +421,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
                     if status is None:
                         raise Exception("Failed to retrieve status")
 
+                    self._reported_dps = status
                     self.status_updated(status)
             except (UnicodeDecodeError, DecodeError) as e:
                 self.exception(f"Handshake with {host} failed: due to {type(e)}: {e}")
@@ -417,6 +457,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             self.debug(f"Success: connected to: {host}", force=True)
             if getattr(self._interface, "key_in_doubt", False) is not True:
                 self._connected_since_key_refresh = True
+            self._handshake_failures = 0
             # Attempt to restore status for all entities that need to first set
             # the DPS value before the device will respond with status.
             for entity in self._entities:
@@ -475,6 +516,8 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
         # If not connected try to handle the errors.
         if not self.connected and not self.is_closing:
+            if getattr(own_interface, "handshake_failed", False) is True:
+                self._note_handshake_failure()
             if update_localkey:
                 # Check if the cloud device info has changed!
                 await self._update_local_key()
@@ -482,6 +525,26 @@ class TuyaDevice(TuyaListener, ContextualLogger):
                 self._task_reconnect = asyncio.create_task(self._async_reconnect())
 
         self._task_connect = None
+
+    def _queries_by_dp_id(self) -> bool:
+        """Whether this entry may ask sub-devices by DP id (relay mode)."""
+        cloud = self._hass_entry.cloud_data
+        return getattr(cloud, "queries_by_dp_id", False) is True
+
+    def _note_handshake_failure(self):
+        """Relay mode: a 3.4/3.5 handshake that keeps failing may mean a new key.
+
+        The question runs as its own task: a device that hangs up during the
+        handshake cancels the connect task it was asked from. The refresher
+        rations it, so asking on every later failure costs the broker nothing.
+        """
+        if not relay_support.is_relay_entry(self._entry.data):
+            return
+        self._handshake_failures += 1
+        if self._handshake_failures < HANDSHAKE_FAILURES_BEFORE_REFRESH:
+            return
+        if self._task_key_refresh is None or self._task_key_refresh.done():
+            self._task_key_refresh = asyncio.create_task(self._update_local_key())
 
     async def abort_connect(self):
         """Abort the connect process to the interface[device]"""
@@ -513,6 +576,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             self._task_shutdown_entities,
             self._task_reconnect,
             self._task_connect,
+            self._task_key_refresh,
             self._task_key_check,
         ]
         pending_tasks = [task for task in tasks if task and task.cancel()]
@@ -663,6 +727,15 @@ class TuyaDevice(TuyaListener, ContextualLogger):
 
         self._task_shutdown_entities = None
 
+    def _gateway_proves_key(self) -> bool:
+        """Whether the gateway's open connection already proves this sub-device's key."""
+        gateway = self.gateway if self.is_subdevice else None
+        return (
+            gateway is not None
+            and gateway.local_key == self.local_key
+            and getattr(gateway._interface, "key_proven", False) is True
+        )
+
     async def _update_local_key_relay(self):
         """Ask the key broker for this device's gateway key and store a changed one.
 
@@ -671,10 +744,13 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         the gateway (relay_support.RelayKeyRefresher) and the new key is
         written to all of them in one update, so the entry reloads once.
 
-        Known gap: a 3.4/3.5 gateway whose session handshake fails with the old
-        key never gets here, so after a re-pair it is updated by hand
-        ("add or update a gateway").
+        A 3.4/3.5 gateway gets here after its session handshake has failed
+        several times (_note_handshake_failure).
         """
+        if self._gateway_proves_key():
+            # Switched off or out of range: a new key is not the cure.
+            return self.debug("No answer, but the gateway accepts the local-key")
+
         gateways = {g[CONF_GATEWAY_ID] for g in self._entry.data.get(CONF_GATEWAYS, [])}
         gw_id = self._device_config.device_config.get(CONF_GATEWAY_ID)
         if gw_id not in gateways and self.id in gateways:
@@ -815,6 +891,13 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self._handle_event(self._status, status)
         self._status.update(status)
         self._dispatch_status()
+
+    @callback
+    def dps_reported(self, dps: dict):
+        """Pass on a report as such: the merged status hides a repeated value."""
+        if not self._fake_gateway:  # it borrows a sub-device's id
+            signal = f"localtuya_report_{self._device_config.id}"
+            async_dispatcher_send(self.hass, signal, dps)
 
     @callback
     def disconnected(self, exc=""):

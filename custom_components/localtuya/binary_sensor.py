@@ -31,7 +31,7 @@ def flow_schema(dps):
         # vol.Required(CONF_STATE_OFF, default="False"): str,
         vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
         vol.Optional(CONF_RESET_TIMER, default=0): NumberSelector(
-            NumberSelectorConfig(min=0, unit_of_measurement="Seconds", mode="box")
+            NumberSelectorConfig(min=0, unit_of_measurement="s", mode="box")
         ),
     }
 

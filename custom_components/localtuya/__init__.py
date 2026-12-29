@@ -428,7 +428,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     if relay_support.is_relay_entry(entry.data):
         # Key broker mode: no cloud credentials here. The broker is not called
         # at startup; it is asked when a gateway stops accepting its key
-        # (coordinator) or when the options flow opens.
+        # (coordinator), or when the user adds a device or a gateway.
         tuya_api = relay_support.create_relay_api(
             hass,
             relay_support.relay_url_of(entry.data),
@@ -492,6 +492,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     connect_to_devices = _setup_devices(entry.data[CONF_DEVICES])
 
+    # Before the entities: they link to their gateway by its registry entry.
+    async_setup_gateway_devices(hass, entry)
+
     await async_remove_orphan_entities(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS.values())
 
@@ -517,6 +520,63 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     return True
 
 
+def relay_gateway_of(data: dict, dev_id: str) -> dict | None:
+    """The configured gateway with this Tuya id, in a relay-mode entry."""
+    if not relay_support.is_relay_entry(data):
+        return None
+    return next(
+        (g for g in data.get(CONF_GATEWAYS, []) if g[CONF_GATEWAY_ID] == dev_id),
+        None,
+    )
+
+
+@callback
+def async_setup_gateway_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Register one HA device per gateway and put the sub-devices under it.
+
+    A relay gateway has no entities of its own, so nothing else would create it.
+    Earlier releases linked sub-devices to whichever sibling lent its settings to
+    the shared connection; HA keeps a link until it is told otherwise, so links
+    are corrected here. Device and entity registry entries are not replaced.
+    """
+    registry = dr.async_get(hass)
+    devices = entry.data[CONF_DEVICES]
+    registered = {
+        identifier: device
+        for device in dr.async_entries_for_config_entry(registry, entry.entry_id)
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN
+    }
+
+    gateways = (
+        entry.data.get(CONF_GATEWAYS, [])
+        if relay_support.is_relay_entry(entry.data)
+        else []
+    )
+    for gateway in gateways:
+        gw_id = gateway[CONF_GATEWAY_ID]
+        if gw_id in devices:
+            continue  # also set up as a device: its entities name it
+        registered[f"local_{gw_id}"] = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"local_{gw_id}")},
+            manufacturer="Tuya",
+            model=f"Gateway ({gw_id})",
+            translation_key="gateway",
+            translation_placeholders={"host": str(gateway.get(CONF_HOST))},
+        )
+
+    for dev_id, config in devices.items():
+        child = registered.get(f"local_{dev_id}")
+        if child is None or not config.get(CONF_NODE_ID):
+            continue
+        gw_id = relay_support.parent_gateway_id(entry.data, dev_id)
+        parent = registered.get(f"local_{gw_id}")
+        parent_id = parent.id if parent else None
+        if child.via_device_id != parent_id:
+            registry.async_update_device(child.id, via_device_id=parent_id)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unloading the Tuya platforms."""
     # Unload the platforms.
@@ -540,6 +600,11 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Remove a config entry from a device."""
     dev_id = _device_id_by_identifiers(device_entry.identifiers)
+
+    # A gateway goes with its sub-devices, through "Remove gateway" in the options.
+    data = config_entry.data
+    if relay_gateway_of(data, dev_id) and dev_id not in data[CONF_DEVICES]:
+        return False
 
     ent_reg = er.async_get(hass)
     entities = {
@@ -598,8 +663,12 @@ def _run_async_listen(hass: HomeAssistant, entry: ConfigEntry):
     @callback
     def _event_filter(data: dr.EventDeviceRegistryUpdatedData) -> bool:
         device_reg = dr.async_get(hass).async_get(data["device_id"])
-        is_entry = device_reg and entry.entry_id in device_reg.config_entries
-        return data["action"] == "update" and is_entry
+        if data["action"] != "update" or not device_reg:
+            return False
+        # HA 2026.12 names the one entry of a device and deprecates the set.
+        if hasattr(device_reg, "config_entry_id"):
+            return device_reg.config_entry_id == entry.entry_id
+        return entry.entry_id in device_reg.config_entries
 
     async def device_state_changed(event: Event[dr.EventDeviceRegistryUpdatedData]):
         """Close connection if device disabled."""
@@ -614,6 +683,8 @@ def _run_async_listen(hass: HomeAssistant, entry: ConfigEntry):
         hass_localtuya: HassLocalTuyaData = hass.data[DOMAIN][entry.entry_id]
 
         dev_id = _device_id_by_identifiers(device_registry.identifiers)
+        if dev_id not in entry.data[CONF_DEVICES]:
+            return  # a gateway device: no connection of its own to close
         host_ip = entry.data[CONF_DEVICES][dev_id][CONF_HOST]
 
         if cid := entry.data[CONF_DEVICES][dev_id].get(CONF_NODE_ID):

@@ -86,6 +86,10 @@ class FakeRelayCloudApi:
         self.device_list: dict[str, dict] = {}
         self.cached_device_list: dict[str, dict] = {}
         self.refresh_calls: list[str] = []
+        self.errors: dict[str, str] = {}
+        self.pending: list[str] = []
+        self.successes = 0
+        self.quota_available_at = None
 
     @property
     def gateways(self):
@@ -104,6 +108,7 @@ class FakeRelayCloudApi:
         }
 
     def _merge(self, gateway_id, gw, with_dps):
+        self.successes += 1
         self.device_list[gateway_id] = {
             "id": gateway_id,
             "name": gw["name"],
@@ -117,6 +122,9 @@ class FakeRelayCloudApi:
             if not with_dps:
                 dev.pop("dps_data", None)
             self.device_list[c["id"]] = dev
+
+    async def async_wait_idle(self):
+        pass
 
     async def async_onboard_gateway(self, gateway_id, account, tag):
         gw = self.broker.check("onboard", gateway_id, account, tag)

@@ -470,7 +470,8 @@ function boot() {
         }));
       }
       row.appendChild(head);
-      row.appendChild(el('span', { 'class': 'bigtag', id: 'tag-' + n, 'data-tag': tag }, '#' + tag));
+      row.appendChild(el('span', { 'class': 'bigtag', id: 'tag-' + n, 'data-tag': tag,
+        onclick: '' }, '#' + tag));  // without it WebKit ignores the first tap
       var actions = el('div', { 'class': 'actions' });
       actions.appendChild(button('copy', '複製 #標籤', '複製網關 ' + n + ' 的 #標籤，貼到 App', function () {
         copyText('#' + tag, '網關 ' + n + ' 的 #標籤');

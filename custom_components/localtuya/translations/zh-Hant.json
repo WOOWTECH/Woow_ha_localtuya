@@ -9,15 +9,17 @@
         "error": {
             "verification_failed": "ID、帳號或標籤不符",
             "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "monthly_quota": "本月的共用額度已經用完，這次沒有連結網關，也沒有更改任何設定。已經設定好的設備在家裡照常使用。請在 {available} 之後再連結一次",
             "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
-            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試。若持續發生，請聯絡金鑰服務的管理者",
             "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
             "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
             "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
             "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
             "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
             "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
-            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請重新啟動網關再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），它的子設備也都沒有回傳狀態，Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請操作一下它底下接市電的子設備（或重新啟動網關）再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "gateway_no_status_specs": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 必須改問它的子設備才能確認金鑰；這需要子設備的資料點（DP），而雲端這次沒有提供：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。這次沒有加入這個網關。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。",
             "children_in_other_entry": "這個網關的 {skipped} 個子設備都已經在另一個 woowtech home 整合項目裡設定過，所以沒有可以新增的設備。要改用金鑰服務，請先刪除那個整合項目（或在設備頁面逐一刪除這些子設備），再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
             "no_devices_added": "這個網關沒有可以加入的子設備，各子設備的原因列在上方。請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
             "no_devices_added_specs": "網關資料核對通過，但雲端沒有提供子設備的資料點（DP），所以一個子設備都沒有加入。可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。各子設備列在上方。",
@@ -68,6 +70,13 @@
                     "finish": "完成"
                 }
             },
+            "gateway_quota": {
+                "title": "本月的共用額度已經用完",
+                "description": "本月的共用額度已經用完，最後這個網關沒有連結。前面已經確認的網關現在可以選「完成」儲存。請在 {available} 之後，從這個整合的設定加入最後這個網關。",
+                "menu_options": {
+                    "finish": "完成"
+                }
+            },
             "legacy_cloud": {
                 "title": "雲端 API 帳號設定（舊式）",
                 "description": "設定連線雲端 API 所用的帳號資料。一般情況請回上一步，使用 woowtech home 的金鑰服務。",
@@ -88,26 +97,36 @@
     "options": {
         "abort": {
             "already_configured": "此帳號已經設定過了。",
+            "entry_not_loaded": "woowtech home 目前沒有在執行，多半是正在套用剛才的變更。請關閉這個視窗，等幾秒再開啟。如果一直如此，請確認整合沒有被停用。",
             "device_success": "設備 {dev_name} 已成功處理（{action}）。",
             "no_entities": "無法移除設備的所有實體。\n如果要刪除設備：請前往 `裝置與服務` 選單，在 `裝置` 分頁找到您的設備，點選 `裝置資訊` 區塊中的三個點，再按 `刪除`。"
         },
         "error": {
             "verification_failed": "ID、帳號或標籤不符",
             "locked": "嘗試次數過多，請 15 分鐘後再試",
+            "monthly_quota": "本月的共用額度已經用完，這次沒有連結網關，也沒有更改任何設定。已經設定好的設備在家裡照常使用。請在 {available} 之後再連結一次",
+            "monthly_quota_list": "本月的共用額度已經用完，現在不能加入剛在 App 配對的子設備。已經設定好的設備在家裡照常使用。請在 {available} 之後再試一次",
             "verification_unavailable": "驗證服務暫時無法使用，請稍後再試",
-            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試",
+            "upstream_error": "雲端服務暫時沒有正確回應，請稍後再試。若持續發生，請聯絡金鑰服務的管理者",
+            "cloud_pending": "金鑰服務還沒有回應，這份清單可能不完整。請關閉這個視窗，一分鐘後再選一次「新增設備」",
+            "cloud_list_refused": "金鑰服務沒有接受某台網關的帳號或名稱標籤，所以之後在那台網關上新增的子設備不會列出。標籤已從網關名稱拿掉時，這是正常的。要列出它們，請使用「新增或更新網關」",
             "network_error": "無法連線到金鑰服務。請檢查這台 Home Assistant 的網路連線與服務網址",
             "invalid_input": "請檢查輸入：網關 ID 與標籤只能是英文字母與數字（標籤為 12 到 32 個字元），帳號是您的 Email 或手機號碼",
             "invalid_host": "請輸入網關在您網路上的 IP 位址，例如 192.168.1.50",
             "invalid_relay_url": "請輸入以 https:// 開頭的完整網址",
             "gateway_unreachable": "在這個 IP 連不到網關。請確認 IP 正確，且 Home Assistant 與網關在同一個網路",
             "wrong_device_at_ip": "這個 IP 上的設備不是這個網關，請確認 IP",
-            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請重新啟動網關再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "invalid_key": "本地金鑰固定是 16 個字元，由英文字母、數字和符號組成。請重新輸入。",
+            "key_unchanged": "這個網關和它的全部子設備已經在使用這把金鑰，沒有任何變更。",
+            "key_not_accepted": "網關沒有接受這把金鑰，所以沒有儲存。請逐字核對（大小寫有別），並確認這是網關最近一次配對之後的金鑰。金鑰確定沒錯時，請確認網關仍在這個 IP 位址，重新啟動網關後再試一次。",
+            "key_not_checked": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），它的子設備也都沒有回傳狀態，無法確認金鑰，所以沒有儲存。請操作一下它底下接市電的子設備，再試一次。",
+            "gateway_no_status": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），它的子設備也都沒有回傳狀態，Home Assistant 無法確認它持有這把網關金鑰，所以沒有加入。IP 位址不一定有錯。請操作一下它底下接市電的子設備（或重新啟動網關）再試一次；若仍然如此，這個網關型號目前無法用金鑰服務加入，請回報型號。",
+            "gateway_no_status_specs": "這個網關對狀態查詢回覆「data unvalid」（協定 3.3），Home Assistant 必須改問它的子設備才能確認金鑰；這需要子設備的資料點（DP），而雲端這次沒有提供：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。這次沒有加入這個網關。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。",
             "children_in_other_entry": "這個網關的 {skipped} 個子設備都已經在另一個 woowtech home 整合項目裡設定過，所以沒有可以新增的設備。要改用金鑰服務，請先刪除那個整合項目（或在設備頁面逐一刪除這些子設備），再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
             "children_under_other_gateway": "這個網關的 {skipped} 個子設備都已經設定在本整合項目的另一個網關底下（例如更換了網關）。請在設備頁面刪除這些子設備，再重新新增這個網關。手動改過的實體設定不會帶過來，完成後請檢查自動化。",
             "no_devices_added": "這個網關沒有可以加入的子設備，各子設備的原因列在上方。請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。",
             "no_devices_added_specs": "網關資料核對通過，但雲端沒有提供子設備的資料點（DP），所以一個子設備都沒有加入。可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請稍後再試；若持續發生，請聯絡金鑰服務的管理者。各子設備列在上方。",
-            "specs_unavailable": "雲端沒有提供這個設備的資料點（DP）：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請關閉這個視窗，5 分鐘後重新開啟整合設定再試一次。",
+            "specs_unavailable": "雲端沒有提供這個設備的資料點（DP）：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請關閉這個視窗，5 分鐘後再選一次「新增設備」。",
             "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
             "unknown": "發生未知的錯誤。\n{ex}",
             "cannot_connect": "無法連線到設備。請確認 IP 位址正確後再試。",
@@ -123,6 +142,7 @@
             "gateway_not_in_cloud": "網關 {gw_id} 不在雲端專案的設備清單中。請確認資料中心區域，以及 OEM App 已連結到該專案（Link My App）。"
         },
         "progress": {
+            "check_gateway_key": "正在用這把金鑰連線網關，可能需要一到兩分鐘。",
             "onboard_gateway": "正在向金鑰服務與您的網路確認網關，並逐一讀取子設備。子設備很多的網關回應較慢，可能需要數分鐘。"
         },
         "step": {
@@ -134,7 +154,9 @@
                     "edit_device": "重新設定已加入的設備",
                     "configure_cloud": "管理雲端 API 帳號",
                     "add_gateway": "以 IP 加入網關及其全部子設備（舊式）",
-                    "add_relay_gateway": "新增或更新網關"
+                    "add_relay_gateway": "新增或更新網關",
+                    "gateway_key": "手動輸入網關的新金鑰",
+                    "remove_relay_gateway": "移除網關"
                 }
             },
             "add_relay_gateway": {
@@ -182,14 +204,6 @@
                     "no_cloud": "停用雲端 API？"
                 }
             },
-            "confirm": {
-                "title": "確認",
-                "description": "{message}"
-            },
-            "confirm_none_added": {
-                "title": "沒有新增任何設備",
-                "description": "沒有可以新增的設備。\n失敗：{failed} 個{failed_list}"
-            },
             "configure_device": {
                 "title": "設定設備連線",
                 "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}",
@@ -200,7 +214,7 @@
                     "local_key": "本地金鑰（Local Key）",
                     "node_id": "（選填）子設備 Node ID",
                     "protocol_version": "通訊協定版本",
-                    "enable_debug": "啟用偵錯（`configuration.yaml` 中也必須手動啟用）",
+                    "enable_debug": "啟用偵錯（configuration.yaml 中也必須手動啟用）",
                     "scan_interval": "（選填）掃描間隔（秒），沒有自動掃描時使用",
                     "entities": "已設定的實體（取消勾選即刪除）",
                     "add_entities": "新增實體",
@@ -260,13 +274,13 @@
                     "current": "電流",
                     "current_consumption": "耗電功率",
                     "voltage": "電壓",
-                    "commands_set": "開／關／停指令組（Open_Close_Stop）",
+                    "commands_set": "開／關／停指令組",
                     "positioning_mode": "定位模式",
-                    "current_position_dp": "目前位置（僅限 *position* 模式）",
-                    "set_position_dp": "設定位置（僅限 *position* 模式）",
+                    "current_position_dp": "目前位置（定位模式選「設定位置」時使用）",
+                    "set_position_dp": "設定位置（定位模式選「設定位置」時使用）",
                     "stop_switch_dp": "（選填）停止開關（窗簾有「繼續」指令時使用）",
-                    "position_inverted": "反轉 0-100 位置（僅限 *position* 模式）",
-                    "span_time": "完全開啟所需秒數（僅限 *timed* 模式）",
+                    "position_inverted": "反轉 0-100 位置（定位模式選「設定位置」時使用）",
+                    "span_time": "完全開啟所需秒數（定位模式選「依時間推算」時使用）",
                     "unit_of_measurement": "（選填）測量單位",
                     "device_class": "（選填）裝置類別（Device Class）",
                     "state_class": "（選填）狀態類別（State Class）",
@@ -382,12 +396,201 @@
                     "host": "網關 IP 位址",
                     "gwId": "（選填）網關裝置 ID，網關沒有廣播時填寫"
                 }
+            },
+            "confirm_devices": {
+                "title": "新增設備",
+                "description": "可新增的設備：{added} 個{added_list}\n失敗：{failed} 個{failed_list}\n\n按「傳送」新增設備。"
+            },
+            "confirm_gateway": {
+                "title": "新增子設備",
+                "description": "網關 {gateway}，ID {gw_id}，通訊協定 {version}。\n可新增的子設備：{added} 個{added_list}\n失敗：{failed} 個{failed_list}\n已設定過（略過）：{skipped} 個\n\n按「傳送」新增設備。"
+            },
+            "confirm_nothing": {
+                "title": "沒有可新增的設備",
+                "description": "網關 {gateway}，ID {gw_id}，通訊協定 {version}。\n失敗：{failed} 個{failed_list}\n已設定過（略過）：{skipped} 個\n\n沒有可新增的設備。請在每個子設備上按一下按鈕（或將網關斷電重開），讓它們各回報一次，再重試。"
+            },
+            "confirm_none_added": {
+                "title": "沒有新增任何設備",
+                "description": "沒有可以新增的設備。\n失敗：{failed} 個{failed_list}"
+            },
+            "gateway_key": {
+                "title": "手動輸入網關的新金鑰",
+                "description": "網關重新配對後，金鑰服務或雲端暫時無法提供新金鑰時使用。Home Assistant 會先用這把金鑰連線網關，網關接受才會儲存，並一次更新這個網關和它的全部子設備。金鑰不會傳送到金鑰服務或雲端。金鑰服務正常時，請改用「新增或更新網關」。",
+                "data": {
+                    "gateway_id": "網關（IP 位址與裝置 ID）",
+                    "local_key": "新的本地金鑰（Local Key，16 個字元）"
+                }
+            },
+            "remove_relay_gateway": {
+                "title": "移除網關",
+                "description": "請選擇要移除的網關。移除前會先列出會一起移除的內容。",
+                "data": {
+                    "gateway_id": "網關（IP 位址與裝置 ID）"
+                }
+            },
+            "relay_gateway_remove": {
+                "title": "要移除這個網關嗎？",
+                "description": "{gateway}\n\n按「傳送」會移除這個網關儲存的帳號、名稱標籤與 IP 位址，以及它的 {count} 個子設備和全部實體。{details}\n其他網關不受影響。使用這些實體的自動化會失效。要拿回子設備，請用四項資料重新新增這個網關。"
+            }
+        }
+    },
+    "device": {
+        "gateway": {
+            "name": "網關 {host}"
+        }
+    },
+    "selector": {
+        "platform": {
+            "options": {
+                "alarm_control_panel": "警戒控制面板",
+                "binary_sensor": "二元感測器",
+                "button": "按鈕",
+                "climate": "溫控（空調／暖氣）",
+                "cover": "門窗簾",
+                "fan": "風扇",
+                "humidifier": "加濕器",
+                "light": "燈",
+                "lock": "門鎖",
+                "number": "數值",
+                "remote": "遙控器",
+                "select": "選單",
+                "sensor": "感測器",
+                "siren": "警報器",
+                "switch": "開關",
+                "vacuum": "掃地機",
+                "water_heater": "熱水器"
+            }
+        },
+        "cover_commands": {
+            "options": {
+                "open_close_stop": "開、關、停（open／close／stop）",
+                "open_close_continue": "開、關、繼續（open／close／continue）",
+                "on_off_stop": "ON、OFF、停（on／off／stop）",
+                "fz_zz_stop": "開 fz、關 zz、停",
+                "zz_fz_stop": "開 zz、關 fz、停",
+                "1_2_3": "開 1、關 2、停 3",
+                "0_1_2": "開 0、關 1、停 2"
+            }
+        },
+        "cover_positioning": {
+            "options": {
+                "none": "不使用定位",
+                "position": "設定位置",
+                "timed": "依時間推算"
+            }
+        },
+        "color_mode_set": {
+            "options": {
+                "0": "彩光、音樂、情境、白光（colour／music／scene／white）",
+                "1": "手動、音樂、情境、白光（manual／music／scene／white）"
+            }
+        },
+        "state_class": {
+            "options": {
+                "measurement": "測量值",
+                "measurement_angle": "測量角度",
+                "total": "總計",
+                "total_increasing": "累計遞增"
+            }
+        },
+        "temperature_unit": {
+            "options": {
+                "celsius": "攝氏（°C）",
+                "fahrenheit": "華氏（°F）"
+            }
+        },
+        "protocol_version": {
+            "options": {
+                "auto": "自動偵測"
+            }
+        },
+        "region": {
+            "options": {
+                "eu": "中歐資料中心",
+                "cn": "中國資料中心",
+                "ea": "美東資料中心",
+                "in": "印度資料中心",
+                "us": "美西資料中心",
+                "we": "西歐資料中心",
+                "sg": "新加坡資料中心"
             }
         }
     },
     "exceptions": {
+        "unit_target_c_current_f": {
+            "message": "目標溫度 °C｜目前溫度 °F"
+        },
+        "unit_current_c_target_f": {
+            "message": "目前溫度 °C｜目標溫度 °F"
+        },
+        "reason_empty_dps": {
+            "message": "沒有收到任何資料點；請喚醒設備後再試。"
+        },
+        "reason_timeout": {
+            "message": "設備沒有及時回應；請檢查它的連線後再試。"
+        },
+        "reason_cannot_connect": {
+            "message": "無法透過這個網關連線到設備。"
+        },
+        "reason_invalid_auth": {
+            "message": "設備不接受本地金鑰（Local Key）。"
+        },
+        "reason_read_failed": {
+            "message": "無法讀取設備資料。"
+        },
+        "reason_invalid_metadata": {
+            "message": "設備規格無法對應成實體。"
+        },
+        "reason_no_entity_mapping": {
+            "message": "沒有符合這個設備資料點的實體定義。"
+        },
         "reason_specs_unavailable": {
             "message": "雲端沒有提供資料點（DP）：可能是雲端呼叫額度用完、方案到期或雲端暫時忙碌，請稍後再試。"
+        },
+        "node": {
+            "message": "節點"
+        },
+        "sub_device": {
+            "message": "子設備"
+        },
+        "add_manually": {
+            "message": "手動新增設備"
+        },
+        "for_device": {
+            "message": "（設備 `{device}`）"
+        },
+        "for_sub_device": {
+            "message": "（子設備 `{device}`，節點 {node}）"
+        },
+        "new_key_note": {
+            "message": "注意：已從雲端取得新的本地金鑰（Local Key）"
+        },
+        "auto_no_cloud": {
+            "message": "這項功能目前需要先設定雲端 API"
+        },
+        "auto_not_found": {
+            "message": "在您使用的雲端帳號裡找不到這個設備"
+        },
+        "auto_no_category": {
+            "message": "不支援這個設備類別"
+        },
+        "auto_no_data": {
+            "message": "找不到這個設備類別的資料：{category}"
+        },
+        "an_entity": {
+            "message": "新的實體"
+        },
+        "entity_with_dp": {
+            "message": "DP {dp} 的實體"
+        },
+        "category_none": {
+            "message": "無"
+        },
+        "category_configuration": {
+            "message": "設定"
+        },
+        "category_diagnostic": {
+            "message": "診斷"
         }
     }
 }

@@ -114,6 +114,7 @@ def lan(monkeypatch):
     monkeypatch.setattr(config_flow, "verify_gateway_protocol", verify)
     monkeypatch.setattr(config_flow, "setup_localtuya_devices", setup_devices)
     monkeypatch.setattr(config_flow, "GATEWAY_CONNECT_RETRY_DELAY", 0)
+    monkeypatch.setattr(config_flow, "PROGRESS_MIN_SECONDS", 0)
     return state
 
 
@@ -584,7 +585,13 @@ def make_options(monkeypatch, data, broker=None, live=None, api=None):
 async def test_relay_entry_menu_has_no_cloud_credentials_item(monkeypatch, broker):
     handler, _ = make_options(monkeypatch, relay_entry_data(), broker)
     menu = await handler.async_step_init()
-    assert menu["menu_options"] == ["add_device", "add_relay_gateway", "edit_device"]
+    assert menu["menu_options"] == [
+        "add_device",
+        "add_relay_gateway",
+        "edit_device",
+        "gateway_key",
+        "remove_relay_gateway",
+    ]
 
 
 async def test_mass_configure_adds_devices_with_the_real_client(monkeypatch, broker):
@@ -617,8 +624,8 @@ async def test_mass_configure_adds_devices_with_the_real_client(monkeypatch, bro
         {"selected_device": C1, "mass_configure": True}
     )
 
-    assert result["step_id"] == "confirm"
-    await handler.async_step_confirm({})
+    assert result["step_id"] == "confirm_devices"
+    await handler.async_step_confirm_devices({})
     saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]
     assert saved["devices"][C1]["node_id"] == "a4c101"
     assert saved["devices"][C1]["local_key"] == fake.KEY1
@@ -644,12 +651,9 @@ async def test_legacy_entry_menu_is_unchanged(monkeypatch):
     assert refused["errors"] == {"base": "cloud_required"}
 
 
-async def test_options_opening_refreshes_the_list_from_the_broker_without_raising(monkeypatch, broker):
-    handler, hass = make_options(monkeypatch, relay_entry_data(), broker)
-    await handler.async_step_init()
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    api = hass.data[DOMAIN]["e1"].cloud_data
+async def test_a_failing_broker_does_not_raise_out_of_the_list_refresh(broker):
+    api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records([record()]))
+    await relay_support.refresh_device_list(api)
     assert fake.GW1 in api.device_list
     broker.fail_with = "network"
     await relay_support.refresh_device_list(api)  # a failing broker must not raise here
@@ -824,19 +828,6 @@ async def test_refresh_success_is_trusted_for_a_while(broker):
     assert await relay_support.RelayKeyRefresher(api, interval=0).refresh(fake.GW1) == "newgatewaykey001"
 
 
-async def test_refresh_falls_back_to_a_full_onboard_when_nothing_is_known_yet(broker):
-    """The broker is not called at startup, so the first refresh may have nothing to update."""
-
-    class RefreshOnlyUpdates(fake.FakeRelayCloudApi):
-        async def async_refresh_gateway(self, gateway_id):
-            self.refresh_calls.append(gateway_id)  # updates what it knows; knows nothing
-
-    api = RefreshOnlyUpdates(broker, URL, relay_support.gateway_records([record()]))
-    assert await relay_support.RelayKeyRefresher(api).refresh(fake.GW1) == fake.KEY1
-    assert api.refresh_calls == [fake.GW1]
-    assert broker.calls == [("onboard", fake.GW1, fake.ACCOUNT, fake.TAG1)]
-
-
 # ----------------------------------------------- sparing the shared key service
 NEW_KEY = "newgatewaykey001"
 
@@ -895,6 +886,29 @@ async def test_a_removed_tag_is_asked_about_less_and_less(broker, clock):
 
     assert first_day == 7  # one every half hour would be 48
     assert len(broker.calls) - first_day == 4  # then one every six hours
+
+
+async def test_a_reload_waits_out_the_refusal_then_finds_the_tag(monkeypatch, broker, clock):
+    """A reload makes a new client and a new refresher; only `refused` stays."""
+    refused = {}
+
+    def reloaded():
+        api = real_api(monkeypatch, broker)
+        api._now, api._refused = (lambda: clock.now), refused
+        return relay_support.RelayKeyRefresher(api)
+
+    broker.gateways[fake.GW1]["tag"] = "Nn2Bb3Vv4Cc5"
+    await retry_every_minute(reloaded(), clock, 10)
+    refresher = reloaded()
+    await retry_every_minute(refresher, clock, 10)
+    assert len(broker.calls) == 1
+
+    broker.gateways[fake.GW1]["tag"] = fake.TAG1  # put back on the name
+    broker.rotate_key(fake.GW1, NEW_KEY)
+    await retry_every_minute(refresher, clock, 10)
+    assert len(broker.calls) == 1
+    # Half an hour after the refusal, not after the reload.
+    assert await refresher.refresh(fake.GW1, fake.KEY1) == NEW_KEY
 
 
 async def test_an_accepted_tag_starts_the_wait_over(broker, clock):
@@ -963,6 +977,48 @@ async def test_a_rotated_key_resets_the_wait(broker, clock):
     assert len(broker.calls) == calls + 1
 
 
+async def call_times(refresher, broker, clock, minutes, key, **kwargs):
+    """When the broker was called while a device kept failing every minute."""
+    times = []
+    for _ in range(minutes):
+        before = len(broker.calls)
+        await refresher.refresh(fake.GW1, key, **kwargs)
+        if len(broker.calls) > before:
+            times.append(clock.now)
+        clock.now += 60
+    return times
+
+
+async def test_a_flapping_child_is_early_checked_less_and_less(broker, clock):
+    """Hourly at first; six hours apart while the answer stays the same."""
+    refresher = relay_refresher(broker)
+
+    times = await call_times(
+        refresher, broker, clock, 5 * 24 * 60, fake.KEY1, was_working=True
+    )
+    late = [b - a for a, b in zip(times, times[1:]) if a > times[0] + 2 * 86400]
+
+    assert late and set(late) == {relay_support.UNCHANGED_BACKOFF_MAX}
+    assert len([t for t in times if t <= times[0] + 86400]) < 20  # was 24 a day
+
+
+async def test_a_changed_key_brings_the_early_check_back_to_an_hour(broker, clock):
+    refresher = relay_refresher(broker)
+    await call_times(refresher, broker, clock, 3 * 24 * 60, fake.KEY1, was_working=True)
+    broker.rotate_key(fake.GW1, NEW_KEY)
+    clock.now += relay_support.UNCHANGED_BACKOFF_MAX
+    assert await refresher.refresh(fake.GW1, fake.KEY1) == NEW_KEY
+
+    await call_times(refresher, broker, clock, 3 * 60, NEW_KEY)  # the wait grows
+    await refresher.refresh(fake.GW1, NEW_KEY, was_working=True)  # early question
+    clock.now += 600
+    broker.rotate_key(fake.GW1, "newergatewaykey2")
+    await refresher.refresh(fake.GW1, NEW_KEY, was_working=True)
+    clock.now += relay_support.EARLY_REFRESH_INTERVAL
+
+    assert await refresher.refresh(fake.GW1, NEW_KEY) == "newergatewaykey2"
+
+
 # ----------------------------------------------------------------- entry setup
 def setup_hass_and_entry(data):
     hass = SimpleNamespace(
@@ -979,6 +1035,8 @@ def setup_hass_and_entry(data):
 
 
 async def test_setup_builds_the_broker_client_from_entry_data(monkeypatch, broker):
+    # The registry needs a real Home Assistant: see test_gateway_device.py.
+    monkeypatch.setattr(localtuya, "async_setup_gateway_devices", Mock())
     monkeypatch.setattr(localtuya, "TuyaCloudApi", Mock(side_effect=AssertionError("legacy client built")))
     hass, entry = setup_hass_and_entry(relay_entry_data({}))
     entry.data["gateways"] = [record(), record(fake.GW2, fake.TAG2, HOST2)]
@@ -1000,6 +1058,7 @@ async def test_setup_builds_the_broker_client_from_entry_data(monkeypatch, broke
 
 
 async def test_setup_falls_back_to_the_default_broker_address(monkeypatch, broker):
+    monkeypatch.setattr(localtuya, "async_setup_gateway_devices", Mock())
     data = relay_entry_data({})
     del data["relay_url"]
     hass, entry = setup_hass_and_entry(data)
@@ -1039,6 +1098,7 @@ async def test_discovery_keeps_the_gateway_address_in_step_with_its_children(mon
 
 @pytest.mark.parametrize("no_cloud", [False, True])
 async def test_setup_of_a_legacy_entry_is_unchanged(monkeypatch, broker, no_cloud):
+    monkeypatch.setattr(localtuya, "async_setup_gateway_devices", Mock())
     cloud = Mock()
     cloud.async_connect = Mock(return_value="connect-coroutine")
     cloud_class = Mock(return_value=cloud)
@@ -1069,12 +1129,15 @@ def test_create_relay_api_is_the_single_construction_point(monkeypatch):
     client = Mock()
     monkeypatch.setattr(relay_support, "RelayCloudApi", client)
     monkeypatch.setattr(relay_support, "async_get_clientsession", Mock(return_value="SESSION"))
-    relay_support.create_relay_api("HASS", URL, [record()])
+    hass = SimpleNamespace(data={})
+    relay_support.create_relay_api(hass, URL, [record()])
     client.assert_called_once_with(
         "SESSION",
         URL,
         gateways=[{"gateway_id": fake.GW1, "account": fake.ACCOUNT, "tag": fake.TAG1}],
         user_agent=relay_support.USER_AGENT,
+        refused=hass.data[relay_support.DATA_REFUSED],
+        quota=hass.data[relay_support.DATA_QUOTA],
     )
     version = json.loads((LOCALTUYA_DIR / "manifest.json").read_text())["version"]
     assert relay_support.USER_AGENT == f"WoowtechHome-LocalTuya/{version}"
@@ -1091,9 +1154,12 @@ async def test_relay_entry_diagnostics_redact_account_tag_and_keys(broker):
     data["devices"][C3] = {"device_id": C3, "host": HOST2, "local_key": fake.KEY2, "gateway_id": fake.GW2}
     api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records(data["gateways"]))
     entry = SimpleNamespace(entry_id="e1", data=data)
+    await api.async_get_devices_list()
+    broker.calls.clear()
 
     out = await diagnostics.async_get_config_entry_diagnostics(diag_hass(api), entry)
 
+    assert broker.calls == []  # a download does not spend the shared quota
     dump = json.dumps(out, ensure_ascii=False)
     for secret in (fake.ACCOUNT, fake.TAG1, fake.TAG2, fake.KEY1, fake.KEY2):
         assert secret not in dump
@@ -1198,6 +1264,7 @@ FLOW_ERRORS = set(relay_support._FORM_ERRORS.values()) | {
     "gateway_unreachable",
     "wrong_device_at_ip",
     "gateway_no_status",
+    "gateway_no_status_specs",
     "children_in_other_entry",
     "no_devices_added",
     "no_devices_added_specs",
@@ -1538,3 +1605,221 @@ async def test_adding_one_device_by_hand_says_why_it_has_no_datapoints(
     assert res["step_id"] == "device_setup_method_no_specs"
     res = await handler.async_step_auto_configure_device()
     assert res["description_placeholders"]["err_msg"] == CLOUD_REASON.rstrip(".")
+
+
+@pytest.mark.parametrize(
+    "empty, flagged, error",
+    [
+        ((C1, C2), True, "gateway_no_status_specs"),
+        ((C1, C2), False, "gateway_no_status"),
+        ((C1,), True, "gateway_no_status"),
+    ],
+    ids=["withheld", "no-datapoints", "another-was-asked"],
+)
+async def test_a_3_3_data_unvalid_hub_without_specs_is_given_the_clouds_reason(
+    monkeypatch, broker, lan, empty, flagged, error
+):
+    """Its key is proved through a sub-device, asked by DP id. Without the specs
+    there is nobody to ask, which is not the hub's doing. If one could be asked
+    and stayed silent, the advice about the hub stands."""
+    real_client(monkeypatch, broker, lan, empty=empty, flagged=flagged)
+    lan.iface.version = 3.3
+    lan.iface.exchange = AsyncMock(return_value=None)
+    lan.iface.data_unvalid_seen = True
+    on_lan = {"ip": HOST1, "gwId": fake.GW1, "version": "3.3"}
+    hass = fake_hass({fake.GW1: on_lan})
+    hass.config_entries.async_entries.return_value = []
+    flow = setup_flow(hass)
+
+    res = await submit_gateway(flow, record())
+
+    assert res["errors"] == {"base": error}, res
+    assert flow._relay_data["gateways"] == []
+    for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
+        data = _json(LOCALTUYA_DIR / name)
+        for section in ("config", "options"):
+            assert data[section]["error"][error]
+
+
+# ----------------------------------------------------------------- outages
+def real_api(monkeypatch, broker, *, hang=None, delay=0, gateways=None):
+    """RelayCloudApi itself, answered by `broker`; `hang` is an event to wait for."""
+
+    async def post(self, path, gw):
+        if hang:
+            await hang.wait()
+        await asyncio.sleep(delay)
+        known = broker.check(path, gw["gateway_id"], gw["account"], gw["tag"])
+        gateway = {"id": gw["gateway_id"], "local_key": known["key"], "online": True}
+        return {"ok": True, "gateway": gateway, "children": known["children"]}
+
+    monkeypatch.setattr(RelayCloudApi, "_post", post)
+    return RelayCloudApi(Mock(), URL, gateways or [record()])
+
+
+async def add_device_form(monkeypatch, api):
+    handler, hass = make_options(monkeypatch, relay_entry_data(), api=api)
+    hass.config_entries.async_entries.return_value = [handler.config_entry]
+    on_lan = {"ip": HOST1, "gwId": fake.GW1, "version": "3.4"}
+    hass.data[DOMAIN][DATA_DISCOVERY] = SimpleNamespace(devices={fake.GW1: on_lan})
+    form = await handler.async_step_add_device()
+    selector = next(
+        v
+        for k, v in form["data_schema"].schema.items()
+        if str(k) == "selected_device"
+    )
+    return form["errors"], {option["value"] for option in selector.config["options"]}
+
+
+@pytest.mark.parametrize(
+    "code,shown",
+    [
+        ("upstream_error", "upstream_error"),
+        ("network", "network_error"),
+        ("locked", "locked"),
+        ("verification_failed", "cloud_list_refused"),
+        (None, None),
+    ],
+)
+async def test_add_device_says_why_the_cloud_list_is_missing(
+    monkeypatch, broker, code, shown
+):
+    broker.fail_with = code
+    api = real_api(monkeypatch, broker)
+    errors, listed = await add_device_form(monkeypatch, api)
+
+    assert errors == ({"base": shown} if shown else {})
+    assert (C2 in listed) is (code is None)
+
+
+async def test_add_device_waits_for_a_list_that_is_on_its_way(monkeypatch, broker):
+    api = real_api(monkeypatch, broker, delay=0.05)
+    sync = asyncio.ensure_future(api.async_get_devices_list())
+    await asyncio.sleep(0.01)
+
+    errors, listed = await add_device_form(monkeypatch, api)
+
+    assert errors == {} and C2 in listed
+    await sync
+
+
+async def test_add_device_says_so_when_the_key_service_hangs(monkeypatch, broker):
+    monkeypatch.setattr(relay_support, "LIST_WAIT", 0.05)
+    release = asyncio.Event()
+    api = real_api(monkeypatch, broker, hang=release)
+    sync = asyncio.ensure_future(api.async_get_devices_list())
+    await asyncio.sleep(0.01)
+
+    errors, _ = await add_device_form(monkeypatch, api)
+
+    assert errors == {"base": "cloud_pending"}
+    release.set()
+    await sync
+    assert len(broker.calls) == 1  # waiting asked nothing more
+
+
+async def test_diagnostics_name_the_cloud_failure_of_each_gateway(monkeypatch, broker):
+    release = asyncio.Event()
+    release.set()
+    gateways = [record(), record(fake.GW2, fake.TAG2, HOST2)]
+    api = real_api(
+        monkeypatch, broker, hang=release, gateways=relay_support.gateway_records(gateways)
+    )
+    data = relay_entry_data()
+    data["gateways"] = gateways
+    entry = SimpleNamespace(entry_id="e1", data=data)
+    broker.fail_with = "upstream_error"
+    await api.async_get_devices_list()
+
+    out = await diagnostics.async_get_config_entry_diagnostics(diag_hass(api), entry)
+
+    assert out["cloud_errors"] == {
+        fake.GW1[:6]: "upstream_error",
+        fake.GW2[:6]: "upstream_error",
+    }
+    assert fake.GW1 not in json.dumps(out["cloud_errors"])
+
+    # A request still unanswered neither delays diagnostics nor goes unnamed.
+    release.clear()
+    api = real_api(monkeypatch, broker, hang=release)
+    sync = asyncio.ensure_future(api.async_get_devices_list())
+    await asyncio.sleep(0.01)
+    async with asyncio.timeout(1):
+        out = await diagnostics.async_get_config_entry_diagnostics(
+            diag_hass(api), entry
+        )
+    assert out["cloud_errors"][fake.GW1[:6]] == "no_answer_yet"
+    release.set()
+    await sync
+
+
+@pytest.mark.parametrize("code", ["upstream_error", "network"])
+async def test_a_success_ends_the_wait_an_outage_built_up(broker, clock, code):
+    gateways = [record(), record(fake.GW2, fake.TAG2, HOST2)]
+    api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records(gateways))
+    await api.async_get_devices_list()
+    refresher = relay_support.RelayKeyRefresher(api)
+    broker.fail_with = code
+
+    async def outage(minutes):
+        before = len(broker.calls)
+        for _ in range(minutes):
+            await refresher.refresh(fake.GW2, fake.KEY2)
+            clock.now += 60
+        return len(broker.calls) - before
+
+    # The pace during the outage is the old one.
+    assert await outage(17) == (3 if code == "upstream_error" else 17)
+    broker.fail_with = None
+    broker.rotate_key(fake.GW2, NEW_KEY)
+    if code == "upstream_error":
+        assert await refresher.refresh(fake.GW2, fake.KEY2) == fake.KEY2  # waiting
+    await api.async_onboard_gateway(fake.GW1, fake.ACCOUNT, fake.TAG1)
+
+    assert await refresher.refresh(fake.GW2, fake.KEY2) == NEW_KEY
+
+
+async def test_one_gateway_failing_on_its_own_still_backs_off(
+    monkeypatch, broker, clock
+):
+    gateways = [record(), record(fake.GW2, fake.TAG2, HOST2)]
+    api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records(gateways))
+    await api.async_get_devices_list()
+    refresher = relay_support.RelayKeyRefresher(api)
+    check = broker.check
+
+    def check_all_but_gw2(endpoint, gateway_id, account, tag):
+        answer = check(endpoint, gateway_id, account, tag)
+        if gateway_id == fake.GW2:
+            raise fake.relay_error("upstream_error")
+        return answer
+
+    monkeypatch.setattr(broker, "check", check_all_but_gw2)
+    broker.calls.clear()
+    for _ in range(24 * 60):  # the other gateway keeps succeeding meanwhile
+        await refresher.refresh(fake.GW2, fake.KEY2)
+        await refresher.refresh(fake.GW1, fake.KEY1, was_working=True)
+        clock.now += 60
+
+    assert len([c for c in broker.calls if c[1] == fake.GW2]) <= 29
+
+
+async def test_a_refused_tag_is_not_asked_again_because_another_works(broker, clock):
+    """Asking early would count toward the key service's lockout."""
+    gateways = [record(), record(fake.GW2, fake.TAG2, HOST2)]
+    api = fake.FakeRelayCloudApi(broker, URL, relay_support.gateway_records(gateways))
+    await api.async_get_devices_list()
+    refresher = relay_support.RelayKeyRefresher(api)
+    broker.fail_with = "upstream_error"
+    await refresher.refresh(fake.GW2, fake.KEY2)
+    broker.fail_with = None
+    broker.gateways[fake.GW2]["tag"] = "Nn2Bb3Vv4Cc5"
+    clock.now += relay_support.REFRESH_INTERVAL_OK
+    await refresher.refresh(fake.GW2, fake.KEY2)  # refused
+    calls = len(broker.calls)
+
+    await api.async_onboard_gateway(fake.GW1, fake.ACCOUNT, fake.TAG1)
+    clock.now += 60
+    await refresher.refresh(fake.GW2, fake.KEY2)
+
+    assert len(broker.calls) == calls + 1  # the onboard of the other one only

@@ -26,6 +26,7 @@ from homeassistant.components import persistent_notification
 from homeassistant.const import STATE_OFF
 from homeassistant.core import ServiceCall, State, callback, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, NoEntitySpecifiedError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 
 from .entity import LocalTuyaEntity, async_setup_entry
@@ -250,7 +251,9 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
             await self._async_load_storage()
 
         if self._lock.locked():
-            return self.debug("The device is already in learning mode.")
+            raise ServiceValidationError(
+                f"Remote {self.entity_id} is already learning a command"
+            )
 
         async with self._lock:
             for command in commands:
@@ -458,6 +461,21 @@ class LocalTuyaRemote(LocalTuyaEntity, RemoteEntity):
     async def _async_migrate_func(self, old_major_version, old_minor_version, old_data):
         """Migrate to the new version."""
         raise NotImplementedError
+
+    async def async_added_to_hass(self):
+        """Subscribe to the reports too, not only to the merged status."""
+        await super().async_added_to_hass()
+        signal = f"localtuya_report_{self._device_config.id}"
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, signal, self.dps_reported)
+        )
+
+    @callback
+    def dps_reported(self, dps: dict):
+        """A reported code answers a learn, also the same code as last time."""
+        if code := dps.get(self._dp_recieve):
+            self._last_code = code
+            self._event.set()
 
     def status_updated(self):
         """Device status was updated."""

@@ -48,7 +48,7 @@ def flow_schema(dps):
         vol.Optional(CONF_UNIT_OF_MEASUREMENT): str,
         vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
         vol.Optional(CONF_STATE_CLASS): col_to_select(
-            [sc.value for sc in SensorStateClass]
+            [sc.value for sc in SensorStateClass], translation_key="state_class"
         ),
         vol.Optional(CONF_SCALING): vol.All(
             vol.Coerce(float), vol.Range(min=-1000000.0, max=1000000.0)

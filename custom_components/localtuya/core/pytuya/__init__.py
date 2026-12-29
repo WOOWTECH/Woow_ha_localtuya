@@ -130,6 +130,8 @@ NO_PROTOCOL_HEADER_CMDS = [
 ]
 
 HEARTBEAT_INTERVAL = 8.3
+# 3.2/3.3: how long a reply that was readable with the local key goes on proving it.
+KEY_PROOF_AGE = 3600
 TIMEOUT_CONNECT = 5
 TIMEOUT_REPLY = 5
 # A gateway relays to Zigbee/BLE children and answers far slower than a
@@ -282,6 +284,8 @@ class MessageDispatcher(ContextualLogger):
         self.listeners: dict[str, asyncio.Future] = {}
         # seqno -> cid of the sub-device each pending status query is about.
         self.query_cids: dict[int, str] = {}
+        # Those of them that were sent as a query by DP id (see _query_by_dp_id).
+        self.dp_id_queries: set[int] = set()
         self.callback_status_update = callback_status_update
         self.version = protocol_version
         self.local_key = local_key
@@ -298,6 +302,7 @@ class MessageDispatcher(ContextualLogger):
         cancelled, and it would make the loop tear the connection down.
         """
         self.query_cids.clear()
+        self.dp_id_queries.clear()
         for seqno in list(self.listeners):
             future = self.listeners.pop(seqno)
             if isinstance(future, asyncio.Future) and not future.done():
@@ -325,6 +330,7 @@ class MessageDispatcher(ContextualLogger):
         self.debug("Command %d waiting for seq. number %d", cmd, seqno)
         future = asyncio.Future()
         self.listeners[seqno] = future
+        self.dp_id_queries.discard(seqno)
         if cid:
             self.query_cids[seqno] = cid
         else:
@@ -335,6 +341,7 @@ class MessageDispatcher(ContextualLogger):
         """Drop a listener that will never be awaited."""
         self.listeners.pop(seqno, None)
         self.query_cids.pop(seqno, None)
+        self.dp_id_queries.discard(seqno)
 
     async def wait_future(self, future, seqno, cmd, timeout=TIMEOUT_REPLY):
         """Await an already-registered listener."""
@@ -397,7 +404,11 @@ class MessageDispatcher(ContextualLogger):
         if seqno in self.query_cids:
             # A reply naming its sub-device was matched by cid already. One
             # naming none ("data unvalid", an error) can only be matched here.
-            return cid is None and bool(msg.payload) and msg.cmd in STATE_CMDS
+            # A query by DP id is sent as CONTROL_NEW and may be answered so.
+            commands = STATE_CMDS
+            if seqno in self.dp_id_queries:
+                commands = (*STATE_CMDS, CMDType.CONTROL_NEW)
+            return cid is None and bool(msg.payload) and msg.cmd in commands
         return True
 
     def add_data(self, data: bytes):
@@ -554,6 +565,9 @@ class TuyaListener(ABC):
     def subdevice_state_updated(self, state: SubdeviceState):
         """Device is offline or online."""
 
+    def dps_reported(self, dps):
+        """Data points the device has just reported on its own."""
+
 
 class EmptyListener(TuyaListener):
     """Listener doing nothing."""
@@ -628,10 +642,17 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self._subdev_cycle: set = set()  # cids seen in the current hub report
         self._serves_subdevices = False  # set once a request carries a cid
         self.data_unvalid_seen = False  # a readable "data unvalid" reply arrived
+        # The last session key negotiation failed (3.4 and later).
+        self.handshake_failed = False
+        # cid -> DP ids of sub-devices that may be asked by DP id (3.3 hubs that
+        # answer "data unvalid"), and those that did not answer that way.
+        self._cid_dps: dict[str, list[str]] = {}
+        self._cid_dps_silent: set[str] = set()
         # What this connection tells about the local key (see key_in_doubt).
         self.heard = False  # the device sent something
         self.readable = False  # a payload was readable with the key
         self.unreadable = False  # a payload was not
+        self._key_read_at: float | None = None  # last readable one (see key_proven)
         self.enable_debug(enable_debug)
 
     def set_version(self, protocol_version):
@@ -736,6 +757,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                     status = self.dps_cache.get("parent", {})
 
                 listener.status_updated(status)
+                if msg.cmd == CMDType.STATUS:
+                    listener.dps_reported(dps_payload)
 
         def _sync_seqno(seqno):
             # Hubs that number their own frames answer under the number that
@@ -961,10 +984,31 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         # sequence number, so they can be awaited concurrently.
         if nodeID:
             self._serves_subdevices = True
+        # A status query of a sub-device for which DP ids are known, not one
+        # that already is such a query.
+        may_ask_by_dp_id = (
+            command == CMDType.DP_QUERY
+            and payload is None
+            and self.version == 3.3
+            and nodeID in self._cid_dps
+        )
+        if may_ask_by_dp_id and self.dev_type == "type_0d":
+            return await self._query_by_dp_id(nodeID)
+        by_dp_id = (
+            payload is not None
+            and command == CMDType.DP_QUERY
+            and payload.cmd == CMDType.CONTROL_NEW
+        )
         async with self._request_lock:
             if self.version >= 3.4 and self.real_local_key == self.local_key:
                 self.debug("3.4 or 3.5 device: negotiating a new session key")
-                if not await self._negotiate_session_key():
+                negotiated = False
+                try:
+                    negotiated = await self._negotiate_session_key()
+                finally:
+                    # Also when the device hangs up, which cancels the caller.
+                    self.handshake_failed = not negotiated
+                if not negotiated:
                     return self.clean_up_session()
 
             self.debug(
@@ -973,6 +1017,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 self.dev_type,
                 dps,
             )
+            asked = payload  # None: built here, and built anew for a resend
             payload = payload or self._generate_payload(command, dps, nodeId=nodeID)
             real_cmd = payload.cmd
             dev_type = self.dev_type
@@ -989,6 +1034,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             enc_payload = self._encode_message(payload)
             query_cid = nodeID if command in QUERY_CMDS else None
             future = self.dispatcher.register(seqno, payload.cmd, cid=query_cid)
+            if by_dp_id:
+                self.dispatcher.dp_id_queries.add(seqno)
 
             try:
                 await self.transport_write(enc_payload)
@@ -1015,6 +1062,10 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             return None
         payload = self._decode_payload(msg.payload)
 
+        # Only a "data unvalid" reply decodes to None.
+        if payload is None and may_ask_by_dp_id:
+            return await self._query_by_dp_id(nodeID)
+
         # Perform a new exchange (once) if we switched device type
         if dev_type != self.dev_type:
             self.debug(
@@ -1023,8 +1074,37 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 dev_type,
                 self.dev_type,
             )
-            return await self.exchange(command, dps, nodeID=nodeID)
+            return await self.exchange(command, dps, nodeID=nodeID, payload=asked)
         return payload
+
+    async def _query_by_dp_id(self, cid: str):
+        """Ask a sub-device's state by naming its DPs, with no value for any.
+
+        Some 3.3 hubs answer every plain status query "data unvalid". This is the
+        query 3.3 "type_0d" devices are asked with: CONTROL_NEW listing the DPs,
+        each null, so it sets nothing. Returns the reply without its null values,
+        or None if it brought no value of this sub-device.
+        """
+        if cid in self._cid_dps_silent:
+            return None
+        dps = {dp: None for dp in self._cid_dps[cid]}
+        dev_type, self.dev_type = self.dev_type, "type_0d"
+        try:
+            payload = self._generate_payload(CMDType.DP_QUERY, dps, nodeId=cid)
+        finally:
+            self.dev_type = dev_type
+        try:
+            reply = await self.exchange(CMDType.DP_QUERY, nodeID=cid, payload=payload)
+        except TimeoutError:
+            # Do not wait for it again on this connection.
+            self._cid_dps_silent.add(cid)
+            return None
+        if not isinstance(reply, dict) or reply.get("cid", cid) != cid:
+            return None
+        if not isinstance(reply.get("dps"), dict):
+            return None
+        values = {dp: v for dp, v in reply["dps"].items() if v is not None}
+        return {**reply, "cid": cid, "dps": values} if values else None
 
     async def status(self, cid=None):
         """Return device status."""
@@ -1139,8 +1219,17 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
 
         return self.dps_cache.get(cid or "parent", {})
 
-    def add_dps_to_request(self, dp_indicies):
-        """Add a datapoint (DP) to be included in requests."""
+    def add_dps_to_request(self, dp_indicies, cid=None):
+        """Add a datapoint (DP) to be included in requests.
+
+        With `cid`, they are also remembered as that sub-device's DPs, which lets
+        it be asked by DP id (see _query_by_dp_id).
+        """
+        if cid and not isinstance(dp_indicies, int):
+            ids = {str(dp) for dp in dp_indicies}
+            ids.update(self._cid_dps.get(cid, ()))
+            if ids := sorted((i for i in ids if i.isdigit() and i != "0"), key=int):
+                self._cid_dps[cid] = ids
         if isinstance(dp_indicies, int):
             self.dps_to_request[str(dp_indicies)] = None
         else:
@@ -1157,6 +1246,33 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         if self.version >= 3.4 or self.readable:
             return False
         return self.unreadable or not self.heard
+
+    @property
+    def key_proven(self) -> bool:
+        """This open connection shows that the device uses the local key.
+
+        3.4 and later: a session key was negotiated with it. Before that: the
+        last payload was readable with it, and not long ago, because a device
+        paired again without dropping the connection may just fall silent.
+        (3.1 also sends plain JSON, which proves nothing.)
+        """
+        if not self.is_connected or self.version < 3.2:
+            return False
+        if self.version >= 3.4:
+            return self.local_key != self.real_local_key
+        return (
+            self._key_read_at is not None
+            and time.monotonic() - self._key_read_at < KEY_PROOF_AGE
+        )
+
+    def _note_payload(self, readable: bool):
+        """Keep what a received payload tells about the local key."""
+        if readable:
+            self.readable = True
+            self._key_read_at = time.monotonic()
+        else:
+            self.unreadable = True
+            self._key_read_at = None
 
     def _decode_payload(self, payload):
         cipher = AESCipher(self.local_key)
@@ -1202,7 +1318,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                         len(payload),
                         ex,
                     )
-                    self.unreadable = self.unreadable or received
+                    if received:
+                        self._note_payload(readable=False)
                     return self.error_json(ERR_PAYLOAD)
 
                 # self.debug("decrypted 3.x payload=%r", payload)
@@ -1217,7 +1334,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
 
             if "data unvalid" in payload:  # codespell:ignore
                 self.data_unvalid_seen = True
-                self.readable = True
+                self._note_payload(readable=True)
                 # On a gateway the reply concerns one sub-device, and some hubs
                 # answer this way when polled without a cid. Switching the whole
                 # shared connection to type_0d would change how every other
@@ -1239,11 +1356,12 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.debug("Deciphered data = %r", payload)
         try:
             json_payload = json.loads(payload)
-            self.readable = True
+            self._note_payload(readable=True)
         except Exception as ex:
             json_payload = self.error_json(ERR_JSON, payload)
             # A wrong key can also "decrypt" to nothing, or to noise.
-            self.unreadable = self.unreadable or received
+            if received:
+                self._note_payload(readable=False)
 
             if "devid not" in payload:  # DeviceID Not found.
                 raise ValueError(f"DeviceID [{self.id}] Not found")

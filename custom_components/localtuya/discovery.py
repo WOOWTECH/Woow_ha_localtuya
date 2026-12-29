@@ -109,6 +109,8 @@ class TuyaDiscovery(asyncio.DatagramProtocol):
             self.devices.pop(gwid)
 
         if gwid not in self.devices:
+            # Whatever announced itself from this address before has left it.
+            self.devices = {i: d for i, d in self.devices.items() if d.get("ip") != ip}
             self.devices[gwid] = device
             # Sort devices by ip.
             sort_devices = sorted(

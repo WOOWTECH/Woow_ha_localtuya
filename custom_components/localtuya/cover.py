@@ -68,10 +68,10 @@ def flow_schema(dps):
     """Return schema used in config flow."""
     return {
         vol.Optional(CONF_COMMANDS_SET, default=DEF_CMD_SET): col_to_select(
-            COVER_COMMANDS
+            COVER_COMMANDS, translation_key="cover_commands"
         ),
         vol.Optional(CONF_POSITIONING_MODE, default=DEF_POS_MODE): col_to_select(
-            COVER_MODES
+            COVER_MODES, translation_key="cover_positioning"
         ),
         vol.Optional(CONF_CURRENT_POSITION_DP): col_to_select(dps, is_dps=True),
         vol.Optional(CONF_SET_POSITION_DP): col_to_select(dps, is_dps=True),

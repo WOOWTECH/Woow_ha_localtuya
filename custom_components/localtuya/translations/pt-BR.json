@@ -102,7 +102,7 @@
                     "local_key": "Chave Local",
                     "node_id": "(Opcional) ID do nó de subdispositivos",
                     "protocol_version": "Versão do Protocolo",
-                    "enable_debug": "Habilitar depuração (também deve ser habilitada manualmente no `configuration.yaml`)",
+                    "enable_debug": "Habilitar depuração (também deve ser habilitada manualmente no configuration.yaml)",
                     "scan_interval": "(Opcional) Intervalo de varredura em segundos, caso não haja varredura automática",
                     "entities": "Entidades configuradas (desmarque para excluir)",
                     "add_entities": "Adicionar nova(s) entidade(s)",
