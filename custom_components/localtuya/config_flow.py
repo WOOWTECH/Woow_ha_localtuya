@@ -430,10 +430,13 @@ class RelayGatewayMixin:
         Home Assistant announces it right after this returns, so whoever listens
         by now is told by that; `_announce_again` is for those who come later.
         """
-        self._announce_task = self.hass.async_create_background_task(
-            self._announce_again(self._announce_listeners()),
-            f"{DOMAIN} progress end",
-        )
+        # A step also ends because Home Assistant stops, which cancels it: by then
+        # background tasks have been cancelled already, and nobody would end this one.
+        if not (self.hass.is_stopping or self._gateway_task.cancelled()):
+            self._announce_task = self.hass.async_create_background_task(
+                self._announce_again(self._announce_listeners()),
+                f"{DOMAIN} progress end",
+            )
         return self.async_show_progress_done(next_step_id=next_step_id)
 
     def _announce_listeners(self) -> int:

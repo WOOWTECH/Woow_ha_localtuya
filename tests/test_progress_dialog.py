@@ -9,6 +9,8 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import EVENT_DATA_ENTRY_FLOW_PROGRESSED
 from homeassistant.util import dt as dt_util
 
@@ -167,6 +169,36 @@ async def test_closing_the_dialog_ends_the_wait_for_it(tmp_path, monkeypatch):
         flows.async_abort(form["flow_id"])
         await settle(hass)
         assert not waiting()
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "in time", "before"])
+async def test_nothing_waits_for_a_browser_while_home_assistant_stops(
+    tmp_path, monkeypatch, ends
+):
+    """The step is cancelled by the stop, ends by itself during it, or had ended."""
+    release = asyncio.Event()
+    if ends == "before":
+        release.set()
+
+    async def check(*args):
+        await release.wait()
+        return "key_not_accepted"
+
+    def waiting():
+        return [t for t in asyncio.all_tasks() if "progress end" in t.get_name()]
+
+    async with running(tmp_path, monkeypatch, two_gateways()) as (hass, entry, _lan):
+        monkeypatch.setattr(config_flow, "typed_key_error", check)
+        form = await options_flow(hass, entry, "gateway_key")
+        values = {"gateway_id": GW1, "local_key": KEY2}
+        await hass.config_entries.options.async_configure(form["flow_id"], values)
+        await asyncio.sleep(0.1)  # not settle(): it would wait for the step to end
+        assert len(waiting()) == (ends == "before")
+        if ends == "in time":
+            hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STOP, callback(lambda event: release.set())
+            )
+    assert not waiting()
 
 
 async def test_fetching_a_form_again_neither_clears_nor_submits_it(

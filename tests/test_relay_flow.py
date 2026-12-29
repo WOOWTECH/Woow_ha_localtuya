@@ -133,6 +133,7 @@ def fake_hass(discovered=None):
     # The test harness stubs asyncio.create_task out, so give hass a real one.
     hass.async_create_task = lambda coro, *a, **k: asyncio.ensure_future(coro)
     hass.async_create_background_task = hass.async_create_task
+    hass.is_stopping = False
     hass.bus = SimpleNamespace(async_listeners=dict)
     if discovered is not None:
         hass.data[DOMAIN][DATA_DISCOVERY] = SimpleNamespace(devices=discovered)

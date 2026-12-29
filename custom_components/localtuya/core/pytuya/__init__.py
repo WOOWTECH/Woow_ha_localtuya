@@ -648,6 +648,10 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         # answer "data unvalid"), and those that did not answer that way.
         self._cid_dps: dict[str, list[str]] = {}
         self._cid_dps_silent: set[str] = set()
+        # A 3.3 hub that said "data unvalid" before any sub-device was asked: how
+        # its sub-devices are asked first, and whether one answered that way.
+        self._ask_plain_first = False
+        self._child_query_known = False
         # What this connection tells about the local key (see key_in_doubt).
         self.heard = False  # the device sent something
         self.readable = False  # a payload was readable with the key
@@ -992,8 +996,14 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             and self.version == 3.3
             and nodeID in self._cid_dps
         )
-        if may_ask_by_dp_id and self.dev_type == "type_0d":
-            return await self._query_by_dp_id(nodeID)
+        if (
+            nodeID
+            and command == CMDType.DP_QUERY
+            and payload is None
+            and self.version == 3.3
+            and self.dev_type == "type_0d"
+        ):
+            return await self._query_child_either_way(nodeID)
         by_dp_id = (
             payload is not None
             and command == CMDType.DP_QUERY
@@ -1087,18 +1097,69 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         """
         if cid in self._cid_dps_silent:
             return None
-        dps = {dp: None for dp in self._cid_dps[cid]}
-        dev_type, self.dev_type = self.dev_type, "type_0d"
-        try:
-            payload = self._generate_payload(CMDType.DP_QUERY, dps, nodeId=cid)
-        finally:
-            self.dev_type = dev_type
+        # Without DP ids of its own (not relay mode): those of the connection.
+        dps = {dp: None for dp in self._cid_dps.get(cid, self.dps_to_request)}
+        payload = self._status_query_as("type_0d", cid, dps)
         try:
             reply = await self.exchange(CMDType.DP_QUERY, nodeID=cid, payload=payload)
         except TimeoutError:
+            if not self._child_query_known:
+                self._ask_plain_first = True
+            if cid not in self._cid_dps:
+                raise
             # Do not wait for it again on this connection.
             self._cid_dps_silent.add(cid)
             return None
+        return self._values_of(reply, cid)
+
+    async def _query_child_either_way(self, cid: str):
+        """A sub-device's state from a 3.3 hub that said "data unvalid" itself.
+
+        That was about the sub-device list or the hub's own status, and does not
+        tell how its sub-devices want to be asked: by DP id, or plainly. By DP id
+        comes first; where that brings nothing, the other way is tried, and what
+        worked is used from then on.
+
+        A query by DP id that is not answered at all is not followed by another
+        wait: the first one is sent before the heartbeat starts. The next query
+        begins with the plain one instead.
+        """
+        plain_first = self._ask_plain_first
+        for plain in (plain_first, not plain_first):
+            if plain:
+                query = self._status_query_as("type_0a", cid)
+                try:
+                    reply = await self.exchange(
+                        CMDType.DP_QUERY, nodeID=cid, payload=query
+                    )
+                except TimeoutError:
+                    if not plain_first and cid in self._cid_dps:
+                        return None  # it did answer by DP id, without a value
+                    if not plain_first or self._child_query_known:
+                        raise
+                    continue
+                reply = self._values_of(reply, cid)
+            else:
+                reply = await self._query_by_dp_id(cid)
+                if reply is None and cid in self._cid_dps_silent:
+                    return None
+            if reply is not None:
+                self._ask_plain_first = plain
+                self._child_query_known = True
+                return reply
+        return None
+
+    def _status_query_as(self, dev_type: str, cid: str, dps: dict | None = None):
+        """A sub-device status query as another device type would be asked."""
+        current, self.dev_type = self.dev_type, dev_type
+        try:
+            return self._generate_payload(CMDType.DP_QUERY, dps, nodeId=cid)
+        finally:
+            self.dev_type = current
+
+    @staticmethod
+    def _values_of(reply, cid: str) -> dict | None:
+        """The reply without its null values; None if it has no value of `cid`."""
         if not isinstance(reply, dict) or reply.get("cid", cid) != cid:
             return None
         if not isinstance(reply.get("dps"), dict):
