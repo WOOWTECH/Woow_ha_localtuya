@@ -4,9 +4,27 @@ Real Home Assistant flows and translations (real_ha); the LAN and the broker's
 HTTP request are stand-ins.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
-from .real_ha import C1, GW1, HOST1, KEY1, Interface, running, settle, submit
+from custom_components.localtuya.config_flow import (
+    InvalidManualDps,
+    parse_manual_dps,
+)
+
+from .real_ha import (
+    C1,
+    GW1,
+    HOST1,
+    KEY1,
+    Interface,
+    options_flow,
+    running,
+    settle,
+    submit,
+)
 from .test_flow_messages import (
     NEW,
     NODE,
@@ -96,6 +114,7 @@ async def by_hand(hass, entry, version="3.5", **typed):
 )
 async def test_the_form_says_how_to_go_on(tmp_path, monkeypatch, language, words):
     lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
     async with running(
         tmp_path,
         monkeypatch,
@@ -147,16 +166,134 @@ async def test_typed_data_points_add_a_silent_sub_device(
         assert hass.states.get(lamp).state == "on"
 
 
-async def test_typed_data_points_need_a_gateway_that_took_the_key(
-    tmp_path, monkeypatch
+def suggested(form, name):
+    field = next(k for k in form["data_schema"].schema if k == name)
+    return (field.description or {}).get("suggested_value")
+
+
+@pytest.mark.parametrize("typed", [{}, {"manual_dps_strings": "1"}])
+@pytest.mark.parametrize(
+    "language, words, never",
+    [("en", "local key", "type "), ("zh-Hant", "本地金鑰", "編號")],
+)
+async def test_an_unproven_gateway_comes_before_typed_data_points(
+    tmp_path, monkeypatch, typed, language, words, never
 ):
     lan_sees_gateway(monkeypatch)
     monkeypatch.setattr(Interface, "key_proven", False, raising=False)
     async with running(
+        tmp_path,
+        monkeypatch,
+        one_gateway(),
+        language=language,
+        answer=nothing_known(True),
+    ) as (hass, entry, _lan):
+        form = await by_hand(hass, entry, **typed)
+        assert form["errors"] == {"base": "gateway_not_proven"}, form
+        text = await text_of(hass, "error.gateway_not_proven", form)
+        assert words in text and never not in text, text
+
+
+@pytest.mark.parametrize(
+    "text, numbers",
+    [
+        (None, ""),
+        ("", ""),
+        (" , ，、", ""),
+        ("1,2", "1,2"),
+        ("1, 7,", "1,7"),
+        ("1、2，３", "1,2,3"),
+        ("１０２　，01,1", "102,1"),
+        ("0,4", "0,4"),
+    ],
+)
+def test_typed_numbers_are_read_the_way_people_type_them(text, numbers):
+    assert parse_manual_dps(text) == numbers
+
+
+@pytest.mark.parametrize("text", ["switch", "1 2", "1,a", "-1", "1.5", "1²", "①"])
+def test_anything_else_is_refused(text):
+    with pytest.raises(InvalidManualDps):
+        parse_manual_dps(text)
+
+
+async def test_full_width_numbers_add_the_device(tmp_path, monkeypatch):
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(
         tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
     ) as (hass, entry, _lan):
-        form = await by_hand(hass, entry, manual_dps_strings="1")
-        assert form["errors"] == {"base": "sub_device_silent"}, form
+        form = await by_hand(hass, entry, manual_dps_strings="１、7，")
+        assert form.get("step_id") == "device_setup_method", form
+        form = await submit(hass, form, {"next_step_id": "pick_entity_type"})
+        form = await submit(hass, form, {"platform_to_add": "switch"})
+        switch = {"id": "7", "friendly_name": "Lamp"}
+        switch |= {"restore_on_reconnect": False, "is_passive_entity": False}
+        form = await submit(hass, form, switch)
+        await submit(hass, form, {"no_additional_entities": True})
+        await settle(hass)
+        assert entry.data["devices"][NEW]["manual_dps_strings"] == "1,7"
+
+
+@pytest.mark.parametrize(
+    "language, words", [("en", "not a number"), ("zh-Hant", "不是數字")]
+)
+async def test_text_instead_of_numbers_has_its_own_error(
+    tmp_path, monkeypatch, language, words
+):
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(
+        tmp_path,
+        monkeypatch,
+        one_gateway(),
+        language=language,
+        answer=nothing_known(True),
+    ) as (hass, entry, _lan):
+        typed = {"manual_dps_strings": "1,switch", "device_sleep_time": 60}
+        form = await by_hand(hass, entry, **typed)
+        assert form["errors"] == {"manual_dps_strings": "manual_dps_invalid"}, form
+        assert words in await text_of(hass, "error.manual_dps_invalid", form)
+        # What was typed stays, to be corrected.
+        for name, value in typed.items():
+            assert suggested(form, name) == value
+
+
+async def test_editing_a_device_refuses_text_and_keeps_the_form(tmp_path, monkeypatch):
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, _lan):
+        before = json.dumps(entry.data["devices"][C1], sort_keys=True)
+        form = await options_flow(hass, entry, "edit_device")
+        form = await submit(hass, form, {"selected_device": C1})
+        assert form["step_id"] == "configure_device", form
+        names = suggested(form, "entities")
+        change = {
+            "friendly_name": "Hall 2",
+            "host": HOST1,
+            "local_key": KEY1,
+            "protocol_version": "3.5",
+            "enable_debug": False,
+            "entities": names,
+            "manual_dps_strings": "switch",
+        }
+        form = await submit(hass, form, change)
+        assert form["errors"] == {"manual_dps_strings": "manual_dps_invalid"}, form
+        assert suggested(form, "friendly_name") == "Hall 2"
+        assert suggested(form, "manual_dps_strings") == "switch"
+        assert json.dumps(entry.data["devices"][C1], sort_keys=True) == before
+        form = await submit(hass, form, {**change, "manual_dps_strings": "9、"})
+        assert form["step_id"] == "configure_entity", form
+
+
+@pytest.mark.parametrize(
+    "name", ["strings.json", "translations/en.json", "translations/zh-Hant.json"]
+)
+def test_the_new_errors_are_translated(name):
+    root = Path(__file__).parents[1] / "custom_components/localtuya"
+    errors = json.loads((root / name).read_text("utf-8"))["options"]["error"]
+    for code in ("gateway_not_proven", "manual_dps_invalid"):
+        assert errors[code] and errors[code] == errors[code].strip()
 
 
 async def test_reset_numbers_are_not_typed_data_points(tmp_path, monkeypatch):

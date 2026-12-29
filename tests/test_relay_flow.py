@@ -1596,6 +1596,7 @@ async def test_adding_one_device_by_hand_says_why_it_has_no_datapoints(
 
     res = await submit(C1, "a4c101")
     assert res["errors"] == {"base": "specs_unavailable"}
+    lan.iface.key_proven = True
     res = await submit(C2, "a4c102")  # its specs did arrive: the device's own matter
     assert res["errors"] == {"base": "sub_device_silent"}
     for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):

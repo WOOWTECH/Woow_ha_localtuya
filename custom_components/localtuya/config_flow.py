@@ -1390,6 +1390,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         cloud_devs = self.cloud_data.device_list
         if user_input is not None:
             try:
+                manual_dps = parse_manual_dps(user_input.get(CONF_MANUAL_DPS))
+                user_input = {**user_input, CONF_MANUAL_DPS: manual_dps}
+                if not manual_dps:
+                    user_input.pop(CONF_MANUAL_DPS)
                 self.device_data = user_input.copy()
                 self.selected_device: str = dev_id or user_input.get(CONF_DEVICE_ID)
                 self.nodeID: str = self.nodeID or user_input.get(CONF_NODE_ID)
@@ -1475,15 +1479,20 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
                 return await self.async_step_device_setup_method()
                 # return await self.async_step_pick_entity_type()
+            except InvalidManualDps:
+                errors[CONF_MANUAL_DPS] = "manual_dps_invalid"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
                 errors["base"] = "invalid_auth"
-            except EmptyDpsList:
+            except EmptyDpsList as ex:
                 withheld = (cloud_devs.get(self.selected_device) or {}).get(
                     SPECS_UNAVAILABLE
                 )
                 silent = "sub_device_silent" if self.nodeID else "empty_dps"
+                if isinstance(ex, GatewayNotProven):
+                    # Typed numbers would not be accepted either.
+                    silent = "gateway_not_proven"
                 errors["base"] = SPECS_UNAVAILABLE if withheld else silent
             except (OSError, ValueError, pytuya.parser.DecodeError) as ex:
                 _LOGGER.debug("Unexpected exception: %s", ex)
@@ -1532,6 +1541,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 )
                 for entity in self.entities
             }
+            if errors:  # keep what was typed, to be corrected
+                defaults = {**defaults, **user_input}
             schema = schema_suggested_values(
                 options_schema(self.entities, platform_names), **defaults
             )
@@ -1544,6 +1555,14 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             defaults[CONF_LOCAL_KEY] = user_in.get(CONF_LOCAL_KEY, "")
             defaults[CONF_FRIENDLY_NAME] = user_in.get(CONF_FRIENDLY_NAME, "")
             defaults[CONF_NODE_ID] = user_in.get(CONF_NODE_ID, "")
+            for optional in (
+                CONF_MANUAL_DPS,
+                CONF_RESET_DPIDS,
+                CONF_SCAN_INTERVAL,
+                CONF_DEVICE_SLEEP_TIME,
+            ):
+                if optional in user_in:
+                    defaults[optional] = user_in[optional]
 
             if defaults[CONF_DEVICE_ID] in [cloud_devs, self.selected_device]:
                 dev_id = defaults[CONF_DEVICE_ID]
@@ -1839,6 +1858,14 @@ class InvalidAuth(exceptions.HomeAssistantError):
 
 class EmptyDpsList(exceptions.HomeAssistantError):
     """Error to indicate no datapoints found."""
+
+
+class GatewayNotProven(EmptyDpsList):
+    """No datapoints of a sub-device, and its gateway has not proven the key."""
+
+
+class InvalidManualDps(exceptions.HomeAssistantError):
+    """The typed DP numbers contain something else."""
 
 
 ONBOARDING_FAILURES = {
@@ -2188,6 +2215,19 @@ def strip_dps_values(user_input, dps_strings):
     return stripped
 
 
+# The digits and separators a Chinese input method types.
+_TYPED_DPS = str.maketrans("０１２３４５６７８９，、", "0123456789,,")
+
+
+def parse_manual_dps(text: str | None) -> str:
+    """Typed DP numbers as "1,2": no empty parts, no repeats, "" for none."""
+    parts = [part.strip() for part in (text or "").translate(_TYPED_DPS).split(",")]
+    parts = [part for part in parts if part]
+    if not all(part.isascii() and part.isdigit() for part in parts):
+        raise InvalidManualDps
+    return ",".join(dict.fromkeys(part.lstrip("0") or "0" for part in parts))
+
+
 def merge_dps_manual_strings(manual_dps: list, dps_strings: list):
     """Split manual_dps by comma and assign -1 as default value. Return merged with dps string."""
     manual_list = []
@@ -2416,6 +2456,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     close = True
     bypass_connection = False  # On users risk, only used for low-power power devices
     bypass_handshake = False  # In-case device is passive.
+    proven = False  # The gateway of this sub-device took the key.
     typed_dps = False  # The user named DPs of a sub-device and its gateway is fine.
 
     cid = data.get(CONF_NODE_ID, None)
@@ -2539,6 +2580,9 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
             logger.info(f"No DPS able to be detected {ex}")
             detected_dps = {}
 
+        # Asked here, because a closed connection proves nothing.
+        proven = bool(cid) and getattr(interface, "key_proven", False) is True
+
         # if manual DPs are set, merge these.
         # detected_dps_device used to prevent user from bypass handshake manual dps.
         detected_dps_device = detected_dps.copy()
@@ -2559,10 +2603,8 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                     detected_dps[new_dps] = -1
             # A sub-device may be silent while its gateway answers: there is
             # nothing left to check, so the DPs the user typed are enough.
-            typed_dps = (
-                bool(cid)
-                and getattr(interface, "key_proven", False) is True
-                and any(dps.isdigit() and dps != "0" for dps in manual_dps_list)
+            typed_dps = proven and any(
+                dps.isdigit() and dps != "0" for dps in manual_dps_list
             )
             if typed_dps and conf_protocol == "auto":
                 conf_protocol = str(interface.version)
@@ -2606,7 +2648,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     if not detected_dps_device and not (
         (cloud_dp_codes or detected_dps) and (bypass_handshake or typed_dps)
     ):
-        raise EmptyDpsList
+        raise GatewayNotProven if cid and not proven else EmptyDpsList
 
     logger.info("Total DPS: %s", detected_dps)
     return {
