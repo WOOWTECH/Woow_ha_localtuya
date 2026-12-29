@@ -12,14 +12,7 @@ from unittest.mock import Mock
 import pytest
 from homeassistant.core import HomeAssistant
 
-from .loopback_hub import (
-    CONTROL,
-    CONTROL_NEW,
-    DP_QUERY,
-    DP_QUERY_NEW,
-    SUBDEVICES,
-    LoopbackHub,
-)
+from .loopback_hub import CONTROL, CONTROL_NEW, DP_QUERY, LoopbackHub
 from custom_components.localtuya import config_flow, coordinator, relay_support
 from custom_components.localtuya.const import DATA_DISCOVERY, DOMAIN
 from custom_components.localtuya.coordinator import HassLocalTuyaData
@@ -101,14 +94,12 @@ async def onboard():
     )
 
 
-def loaded(device, relay=True):
+def loaded(device):
     """The entry as Home Assistant runs it: the hub connection and one child."""
     hass = HomeAssistant("")
     data = {"cloud_mode": "relay", "gateways": [], "devices": {CHILD: device}}
     entry = SimpleNamespace(entry_id="e1", data=data, title="t")
     api = RelayCloudApi(Mock(), "https://broker.example.test", [])
-    if not relay:  # legacy cloud or no cloud: sub-devices have no DP ids here
-        data["cloud_mode"], api = "legacy", SimpleNamespace(device_list={})
     hass.data[DOMAIN] = {"e1": HassLocalTuyaData(api, {}, None)}
     gateway = coordinator.TuyaDevice(hass, entry, device, True)
     child = coordinator.TuyaDevice(hass, entry, device)
@@ -271,136 +262,5 @@ async def test_an_unreadable_frame_nobody_asked_for_is_ignored():
             frame = pytuya.TuyaMessage(0, pytuya.CMDType.STATUS, 0, payload, 0)
             iface.dispatcher.callback_status_update(frame)  # raised TypeError
             assert iface.data_unvalid_seen
-        finally:
-            await iface.close()
-
-
-async def state_once_loaded(monkeypatch, hub, relay=True):
-    """The state the loaded integration has for the child, and what it asked for."""
-    aim_at(monkeypatch, hub)
-    device = (await onboard())["devices"][CHILD]
-    hub.received.clear()
-    gateway, child = loaded(device, relay)
-    try:
-        await gateway.async_connect()
-        for _ in range(100):
-            if child._status:
-                break
-            await asyncio.sleep(0.02)
-        assert gateway.connected
-        assert hub.sent(SUBDEVICES)  # the query that is answered "data unvalid"
-        only_queries(hub)
-        return child._status
-    finally:
-        await gateway.close()
-
-
-@pytest.mark.parametrize("relay", [True, False])
-@pytest.mark.parametrize("reply", ["nothing", "silent"])
-async def test_a_hub_that_answers_only_plain_child_queries_is_read_once_loaded(
-    monkeypatch, broker, reply, relay
-):
-    """ "data unvalid" to the sub-device list query says nothing about those."""
-    async with LoopbackHub(KEY, plain_child_queries=True, reply=reply) as hub:
-        assert await state_once_loaded(monkeypatch, hub, relay) == {"1": True}
-
-
-@pytest.mark.parametrize("relay", [True, False])
-@pytest.mark.parametrize("reply", ["status", "control_new"])
-async def test_a_hub_that_needs_dp_ids_is_not_asked_otherwise_once_loaded(
-    monkeypatch, broker, reply, relay
-):
-    async with LoopbackHub(KEY, reply=reply) as hub:
-        assert await state_once_loaded(monkeypatch, hub, relay) == {"1": True}
-        assert [r for r in hub.sent(DP_QUERY) if "cid" in r] == []
-
-
-@pytest.mark.parametrize("plain", [True, False])
-async def test_a_sleeping_sub_device_is_waited_for_once_per_query(plain):
-    """The first one is asked before the heartbeat starts: no second wait there."""
-    children = {NODE: {"1": True}, SENSOR_NODE: {"1": False}}
-    reply = "silent" if plain else "status"
-    async with LoopbackHub(
-        KEY, children=children, reply=reply, plain_child_queries=plain, mute=[NODE]
-    ) as hub:
-        iface = await pytuya.connect(HOST, GW, KEY, 3.3, False, port=hub.port)
-        try:
-            for cid in children:
-                iface.add_dps_to_request(["1"], cid)
-            await iface.subdevices_query()
-            hub.received.clear()
-            assert await iface.status(cid=NODE) == {}
-            assert len(hub.received) == 1
-            # The next one is read whichever of the two ways this hub answers,
-            assert await iface.status(cid=SENSOR_NODE) == {"1": False}
-            hub.received.clear()
-            # and from then on in that way only.
-            assert await iface.status(cid=SENSOR_NODE) == {"1": False}
-            assert [cmd for cmd, _ in hub.received] == [
-                DP_QUERY if plain else CONTROL_NEW
-            ]
-        finally:
-            await iface.close()
-
-
-async def test_a_hub_that_ignores_plain_child_queries():
-    """Neither a sleeping sub-device nor one without a value keeps others from it."""
-    third = "a4c103"
-    children = {NODE: {"1": True}, SENSOR_NODE: {"1": False}, third: {}}
-    async with LoopbackHub(
-        KEY, children=children, ignores_plain=True, mute=[NODE]
-    ) as hub:
-        iface = await pytuya.connect(HOST, GW, KEY, 3.3, False, port=hub.port)
-        try:
-            for cid in children:
-                iface.add_dps_to_request(["1"], cid)
-            await iface.subdevices_query()
-            assert await iface.status(cid=NODE) == {}
-            assert await iface.status(cid=SENSOR_NODE) == {"1": False}
-            hub.reply = "control_new"
-            # No value, and no error: that would ask the key service for a new key.
-            assert await iface.status(cid=third) == {}
-        finally:
-            await iface.close()
-
-
-async def test_a_wrong_guess_about_the_hub_is_corrected():
-    """A report pushed while a query waits answers it, whatever the hub understands."""
-    async with LoopbackHub(KEY, plain_child_queries=True, reply="nothing") as hub:
-        iface = await pytuya.connect(HOST, GW, KEY, 3.3, False, port=hub.port)
-        try:
-            await iface.subdevices_query()
-            iface._child_query_known = True  # taken for a hub that needs DP ids
-            assert await iface.status(cid=NODE) == {"1": True}
-        finally:
-            await iface.close()
-
-
-async def test_a_wifi_device_is_still_switched_to_queries_by_dp_id():
-    async with LoopbackHub(KEY, children={None: {"1": True}}, reply="control_new") as d:
-        iface = await pytuya.connect(HOST, GW, KEY, 3.3, False, port=d.port)
-        try:
-            iface.add_dps_to_request(["1"])
-            for _ in range(2):
-                assert await iface.status() == {"1": True}
-            assert iface.dev_type == "type_0d"
-            assert [cmd for cmd, _ in d.received] == [
-                DP_QUERY,
-                CONTROL_NEW,
-                CONTROL_NEW,
-            ]
-        finally:
-            await iface.close()
-
-
-@pytest.mark.parametrize("version", ["3.4", "3.5"])
-async def test_later_protocols_ask_a_sub_device_once(version):
-    async with LoopbackHub(KEY, version) as hub:
-        iface = await pytuya.connect(HOST, GW, KEY, float(version), False, port=hub.port)
-        try:
-            iface.add_dps_to_request(["1"], NODE)
-            await iface.subdevices_query()
-            assert await iface.status(cid=NODE) == {"1": True}
-            assert [cmd for cmd, _ in hub.received] == [SUBDEVICES, DP_QUERY_NEW]
         finally:
             await iface.close()

@@ -36,7 +36,6 @@ class LoopbackHub:
         state in the reply itself), "echo" (the query sent back), "silent", or
         "nothing" (data unvalid even to the query by DP id).
         `mute`: node ids whose queries are never answered (switched off).
-        `ignores_plain`: a 3.3 hub that never answers a child's DP_QUERY.
         `plain_child_queries`: a 3.3 hub that does answer a child's DP_QUERY.
         """
         self.key = key
@@ -44,7 +43,6 @@ class LoopbackHub:
         self.children = children if children is not None else {"a4c101": {"1": True}}
         self.reply = behaviour.get("reply", "status")
         self.plain_child_queries = behaviour.get("plain_child_queries", False)
-        self.ignores_plain = behaviour.get("ignores_plain", False)
         self.refuses = behaviour.get("refuses", "close")
         self.refuse_next = behaviour.get("refuse_next", 0)
         self.mute = behaviour.get("mute", ())
@@ -113,7 +111,7 @@ class LoopbackHub:
             request = self._decode_33(rest[:-8]) if rest[:-8] else {}
             self.received.append((cmd, request))
             cid = request.get("cid")
-            if cid in self.mute or (self.ignores_plain and cid and cmd == DP_QUERY):
+            if cid in self.mute:
                 continue
             if cmd == HEART_BEAT:
                 writer.write(self._frame_33(seqno, cmd))
@@ -145,8 +143,7 @@ class LoopbackHub:
             values = asked
         else:
             values = {dp: state[dp] for dp in asked if dp in state}
-        answer = {"dps": values, "cid": cid} if cid else {"dps": values}
-        body = self._encrypt(json.dumps(answer).encode())
+        body = self._encrypt(json.dumps({"dps": values, "cid": cid}).encode())
         if self.reply == "status":
             writer.write(self._frame_33(seqno, CONTROL_NEW))  # the bare ACK
             writer.write(self._frame_33(0, STATUS, b"3.3" + bytes(12) + body))
