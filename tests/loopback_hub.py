@@ -37,12 +37,14 @@ class LoopbackHub:
         "nothing" (data unvalid even to the query by DP id).
         `mute`: node ids whose queries are never answered (switched off).
         `plain_child_queries`: a 3.3 hub that does answer a child's DP_QUERY.
+        `on_plain`: "ignore" or "hang_up" on a child's DP_QUERY.
         """
         self.key = key
         self.version = version
         self.children = children if children is not None else {"a4c101": {"1": True}}
         self.reply = behaviour.get("reply", "status")
         self.plain_child_queries = behaviour.get("plain_child_queries", False)
+        self.on_plain = behaviour.get("on_plain")
         self.refuses = behaviour.get("refuses", "close")
         self.refuse_next = behaviour.get("refuse_next", 0)
         self.mute = behaviour.get("mute", ())
@@ -112,6 +114,10 @@ class LoopbackHub:
             self.received.append((cmd, request))
             cid = request.get("cid")
             if cid in self.mute:
+                continue
+            if cmd == DP_QUERY and cid and self.on_plain:
+                if self.on_plain == "hang_up":
+                    return
                 continue
             if cmd == HEART_BEAT:
                 writer.write(self._frame_33(seqno, cmd))

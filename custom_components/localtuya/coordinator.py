@@ -274,6 +274,44 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         ):
             self._start_key_check(interface)
 
+        await self._ask_refused_subdevices_plainly(interface)
+
+    async def _ask_refused_subdevices_plainly(self, interface):
+        """Last resort for a 3.3 hub that gave no sub-device's state by DP id.
+
+        Runs when every sub-device has finished connecting, so it cannot hold one
+        up: one query at a time, once per sub-device, only those the hub refused
+        (see TuyaProtocol.may_ask_plainly). A hub that leaves one unanswered, or
+        hangs up on it, or has no state for anyone, is not asked this way again
+        until the entry is reloaded.
+        """
+        caps = self._hub_caps
+        if caps.get("plain_query") is False:
+            return
+        found = False
+        for cid, subdevice in list(self.sub_devices.items()):
+            if self._interface is not interface or self.is_closing:
+                return
+            if (
+                subdevice._interface is not interface
+                or subdevice.is_write_only
+                or getattr(interface, "may_ask_plainly", lambda _: None)(cid)
+                is not True
+            ):
+                continue
+            caps["plain_query"] = False  # stays, unless this is answered
+            try:
+                status = await interface.plain_status(cid)
+            except Exception as ex:  # pylint: disable=broad-except
+                self.debug(f"No answer to a plain sub-device query: {ex}")
+                return
+            if status:
+                found = True
+                if subdevice._interface is interface and not subdevice.is_closing:
+                    subdevice.status_updated(status)
+            if found:
+                caps.pop("plain_query")
+
     def _start_key_check(self, interface):
         """Relay mode: ask for the gateway's key while the stored one is in doubt."""
         if not relay_support.is_relay_entry(self._entry.data) or self.is_closing:

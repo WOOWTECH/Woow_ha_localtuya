@@ -548,6 +548,14 @@ def split_subdev_report(reported: set, known: set, cycle: set):
     return set(), cycle | reported
 
 
+def _values(reply) -> dict:
+    """The data points a reply has a value for (a query's echo has none)."""
+    dps = reply.get("dps") if isinstance(reply, dict) else None
+    if not isinstance(dps, dict):
+        return {}
+    return {dp: value for dp, value in dps.items() if value is not None}
+
+
 class TuyaListener(ABC):
     """Listener interface for Tuya device changes."""
 
@@ -648,6 +656,10 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         # answer "data unvalid"), and those that did not answer that way.
         self._cid_dps: dict[str, list[str]] = {}
         self._cid_dps_silent: set[str] = set()
+        # Queries of sub-devices by DP id: whether one brought a value, and who
+        # was refused ("data unvalid"). See may_ask_plainly.
+        self._dp_id_query_works = False
+        self._dp_id_refused: set[str] = set()
         # What this connection tells about the local key (see key_in_doubt).
         self.heard = False  # the device sent something
         self.readable = False  # a payload was readable with the key
@@ -1063,6 +1075,12 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         payload = self._decode_payload(msg.payload)
 
         # Only a "data unvalid" reply decodes to None.
+        if by_dp_id:
+            if payload is None:
+                self._dp_id_refused.add(nodeID)
+            elif _values(payload):
+                self._dp_id_query_works = True
+
         if payload is None and may_ask_by_dp_id:
             return await self._query_by_dp_id(nodeID)
 
@@ -1105,6 +1123,41 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             return None
         values = {dp: v for dp, v in reply["dps"].items() if v is not None}
         return {**reply, "cid": cid, "dps": values} if values else None
+
+    def may_ask_plainly(self, cid: str) -> bool:
+        """Whether a plain status query is the one thing left to try for `cid`.
+
+        A 3.3 hub that answers "data unvalid" to the sub-device list query has
+        its sub-devices asked by DP id only. This is for one that refuses that
+        as well: it said so for this sub-device, no sub-device returned a value
+        that way, and nothing else is known about this one.
+        """
+        return (
+            self.is_connected
+            and self.version == 3.3
+            and self.dev_type == "type_0d"
+            and not self._dp_id_query_works
+            and cid in self._dp_id_refused
+            and not self.dps_cache.get(cid)
+        )
+
+    async def plain_status(self, cid: str) -> dict:
+        """Ask one sub-device the plain way; {} if that is refused as well.
+
+        Changes nothing about how this connection asks. TimeoutError: no answer.
+        """
+        dev_type, self.dev_type = self.dev_type, "type_0a"
+        try:
+            payload = self._generate_payload(CMDType.DP_QUERY, nodeId=cid)
+        finally:
+            self.dev_type = dev_type
+        reply = await self.exchange(CMDType.DP_QUERY, nodeID=cid, payload=payload)
+        if not isinstance(reply, dict) or reply.get("cid", cid) != cid:
+            return {}
+        if values := _values(reply):
+            # What was reported in the meantime is at least as recent.
+            self.dps_cache[cid] = {**values, **self.dps_cache.get(cid, {})}
+        return self.dps_cache.get(cid, {})
 
     async def status(self, cid=None):
         """Return device status."""
