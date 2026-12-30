@@ -517,7 +517,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         # If not connected try to handle the errors.
         if not self.connected and not self.is_closing:
             if getattr(own_interface, "handshake_failed", False) is True:
-                self._note_handshake_failure()
+                self._note_handshake_failure(own_interface)
             if update_localkey:
                 # Check if the cloud device info has changed!
                 await self._update_local_key()
@@ -531,7 +531,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         cloud = self._hass_entry.cloud_data
         return getattr(cloud, "queries_by_dp_id", False) is True
 
-    def _note_handshake_failure(self):
+    def _note_handshake_failure(self, interface):
         """Relay mode: a 3.4/3.5 handshake that keeps failing may mean a new key.
 
         The question runs as its own task: a device that hangs up during the
@@ -544,7 +544,9 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         if self._handshake_failures < HANDSHAKE_FAILURES_BEFORE_REFRESH:
             return
         if self._task_key_refresh is None or self._task_key_refresh.done():
-            self._task_key_refresh = asyncio.create_task(self._update_local_key())
+            self._task_key_refresh = asyncio.create_task(
+                self._update_local_key(interface)
+            )
 
     async def abort_connect(self):
         """Abort the connect process to the interface[device]"""
@@ -736,7 +738,19 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             and getattr(gateway._interface, "key_proven", False) is True
         )
 
-    async def _update_local_key_relay(self):
+    def _gateway_uses_another_key(self, interface=None) -> bool:
+        """Whether the gateway itself showed that this local key is not its own.
+
+        `interface` is the connection that just failed; else the open one.
+        """
+        if interface is None:
+            gateway = self.gateway if self.is_subdevice else self
+            if gateway is None or gateway.local_key != self.local_key:
+                return False
+            interface = gateway._interface
+        return getattr(interface, "other_key_seen", False) is True
+
+    async def _update_local_key_relay(self, interface=None):
         """Ask the key broker for this device's gateway key and store a changed one.
 
         A re-paired gateway gets a new local key; its children are still
@@ -762,7 +776,12 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self.info("Trying to update local-key...")
         was_working = self._connected_since_key_refresh
         self._connected_since_key_refresh = False
-        new_key = await refresher.refresh(gw_id, self.local_key, was_working)
+        new_key = await refresher.refresh(
+            gw_id,
+            self.local_key,
+            was_working,
+            other_key_seen=self._gateway_uses_another_key(interface),
+        )
         if not new_key or new_key == self.local_key:
             return
 
@@ -786,10 +805,10 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self.hass.config_entries.async_update_entry(self._entry, data=new_data)
         self.info("Local-key has been updated")
 
-    async def _update_local_key(self):
+    async def _update_local_key(self, interface=None):
         """Retrieve updated local_key from Cloud API and update the config_entry."""
         if relay_support.is_relay_entry(self._entry.data):
-            return await self._update_local_key_relay()
+            return await self._update_local_key_relay(interface)
         if self._entry.data.get(CONF_NO_CLOUD, True):
             return self.info("Ensure that localkey hasn't changed and it's correct")
 

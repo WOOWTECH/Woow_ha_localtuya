@@ -2232,6 +2232,7 @@ def strip_dps_values(user_input, dps_strings):
 
 # The digits and separators a Chinese input method types.
 _TYPED_DPS = str.maketrans("０１２３４５６７８９，、；;", "0123456789,,,,")
+MAX_DP_DIGITS = 9
 
 
 def parse_manual_dps(text: str | None) -> str:
@@ -2240,7 +2241,11 @@ def parse_manual_dps(text: str | None) -> str:
     parts = [part for part in parts if part]
     if not all(part.isascii() and part.isdigit() for part in parts):
         raise InvalidManualDps
-    return ",".join(dict.fromkeys(part.lstrip("0") or "0" for part in parts))
+    parts = [part.lstrip("0") or "0" for part in parts]
+    # Digits only, but no DP number: Python refuses int() of 4301 digits or more.
+    if any(len(part) > MAX_DP_DIGITS for part in parts):
+        raise InvalidManualDps
+    return ",".join(dict.fromkeys(parts))
 
 
 def merge_dps_manual_strings(manual_dps: list, dps_strings: list):

@@ -206,13 +206,17 @@ async def test_an_unproven_gateway_comes_before_typed_data_points(
         ("1；2;３；", "1,2,3"),
         ("１０２　，01,1", "102,1"),
         ("0,4", "0,4"),
+        ("0" * 5000 + "7", "7"),
     ],
 )
 def test_typed_numbers_are_read_the_way_people_type_them(text, numbers):
     assert parse_manual_dps(text) == numbers
 
 
-@pytest.mark.parametrize("text", ["switch", "1 2", "1,a", "-1", "1.5", "1²", "①"])
+@pytest.mark.parametrize(
+    "text",
+    ["switch", "1 2", "1,a", "-1", "1.5", "1²", "①", "1" * 10, "1," + "9" * 5000],
+)
 def test_anything_else_is_refused(text):
     with pytest.raises(InvalidManualDps):
         parse_manual_dps(text)
@@ -258,6 +262,19 @@ async def test_text_instead_of_numbers_has_its_own_error(
         # What was typed stays, to be corrected.
         for name, value in typed.items():
             assert suggested(form, name) == value
+
+
+async def test_a_number_too_long_to_be_one_is_not_an_unknown_error(
+    tmp_path, monkeypatch
+):
+    """Python itself refuses to read more than 4300 digits as a number."""
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, _lan):
+        form = await by_hand(hass, entry, manual_dps_strings="1," + "9" * 5000)
+        assert form["errors"] == {"manual_dps_strings": "manual_dps_invalid"}, form
 
 
 async def test_editing_a_device_refuses_text_and_keeps_the_form(tmp_path, monkeypatch):

@@ -168,6 +168,89 @@ async def test_a_hub_that_keeps_refusing_the_right_key_costs_one_question(
             await run.gateway.close()
 
 
+class Clock:
+    now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+
+async def long_unstable(run, monkeypatch):
+    """Weeks of failures with an unchanged key: the next question is hours away."""
+    clock = Clock()
+    monkeypatch.setattr(relay_support, "time", clock)
+    refresher = run.hass.data[DOMAIN]["e1"].relay
+    for _ in range(3 * 24 * 60):
+        await refresher.refresh(fake.GW1, OLD_KEY, was_working=True)
+        clock.now += 60
+    while clock.now < refresher._quiet_until[fake.GW1]:
+        clock.now += 60
+    await refresher.refresh(fake.GW1, OLD_KEY)
+    clock.now += 600
+    left = refresher._quiet_until[fake.GW1] - clock.now
+    assert left > 5 * 3600
+    run.api.refresh_calls.clear()
+
+
+@pytest.fixture
+def no_delay(monkeypatch):
+    async def at_once(self, gateway_id):
+        await fake.FakeRelayCloudApi.async_refresh_gateway(self, gateway_id)
+
+    monkeypatch.setattr(SlowRelayApi, "async_refresh_gateway", at_once)
+
+
+@pytest.mark.parametrize("version", ["3.3", "3.4", "3.5"])
+async def test_an_answer_under_another_key_ends_the_long_wait(
+    monkeypatch, version, no_delay
+):
+    async with LoopbackHub(NEW_KEY, version, refuses="answer") as hub:
+        aim_at(monkeypatch, hub)
+        run = runtime(relay_data(version), OLD_KEY)
+        await long_unstable(run, monkeypatch)
+        run.broker.rotate_key(fake.GW1, NEW_KEY)
+        connecting = asyncio.ensure_future(run.gateway.async_connect())
+        try:
+            assert await until(
+                lambda: run.entry.data["devices"][CHILD]["local_key"] == NEW_KEY
+            )
+            assert run.api.refresh_calls == [fake.GW1]
+        finally:
+            connecting.cancel()
+            await run.gateway.close()
+
+
+@pytest.mark.parametrize("refuses", ["close", "silent"])
+@pytest.mark.parametrize("version", ["3.4", "3.5"])
+async def test_a_refusal_without_an_answer_does_not_end_the_long_wait(
+    monkeypatch, version, refuses, no_delay
+):
+    """A gateway that is full or busy refuses in just the same way."""
+    async with LoopbackHub(NEW_KEY, version, refuses=refuses) as hub:
+        aim_at(monkeypatch, hub)
+        run = runtime(relay_data(version), OLD_KEY)
+        await long_unstable(run, monkeypatch)
+        connecting = asyncio.ensure_future(run.gateway.async_connect())
+        try:
+            assert await until(lambda: hub.refused >= 12)
+            assert run.api.refresh_calls == []
+        finally:
+            connecting.cancel()
+            await run.gateway.close()
+
+
+async def test_the_other_key_ends_a_wait_once(monkeypatch, no_delay):
+    """Another device at the gateway's address shows it on every connection."""
+    run = runtime(relay_data("3.5"), OLD_KEY)
+    await long_unstable(run, monkeypatch)
+    refresher = run.hass.data[DOMAIN]["e1"].relay
+    clock = relay_support.time
+    for _ in range(5 * 60):
+        await refresher.refresh(fake.GW1, OLD_KEY, True, other_key_seen=True)
+        clock.now += 60
+    assert run.api.refresh_calls == [fake.GW1]
+
+
 @pytest.mark.parametrize("version", ["3.4", "3.5"])
 async def test_a_passing_refusal_asks_nothing(monkeypatch, version):
     refusals = coordinator.HANDSHAKE_FAILURES_BEFORE_REFRESH - 1
@@ -291,3 +374,31 @@ async def test_what_proves_the_key_on_a_connection(monkeypatch):
     plain = lan_connection(3.1)
     plain._decode_payload(b'{"dps":{"1":true}}')
     assert plain.key_proven is False
+
+
+async def test_what_shows_that_the_gateway_uses_another_key():
+    def sealed(key, data=b'{"dps":{"1":true}}'):
+        return AESCipher(key.encode()).encrypt(data, False)
+
+    # Nothing of this is a sign: silence, an acknowledged heartbeat, text in the
+    # clear (also of whole blocks), a truncated payload, the right key.
+    no_sign = [
+        b"",
+        b"json obj data unvalid",  # codespell:ignore
+        b"parse data error",
+        sealed(NEW_KEY)[:-1],
+        sealed(OLD_KEY, b"not json"),
+        sealed(OLD_KEY, b"\xff\xfe"),
+    ]
+    protocol = lan_connection(3.3)
+    for payload in no_sign:
+        protocol.data_received(b"")
+        protocol._decode_payload(payload)
+        assert protocol.other_key_seen is False, payload
+
+    for payload in (sealed(NEW_KEY), b"3.3" + bytes(12) + sealed(NEW_KEY)):
+        protocol = lan_connection(3.3)
+        protocol._decode_payload(payload)
+        assert protocol.other_key_seen is True
+        protocol._decode_payload(sealed(OLD_KEY))  # the key does open something
+        assert protocol.other_key_seen is False

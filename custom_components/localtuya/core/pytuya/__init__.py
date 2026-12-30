@@ -652,6 +652,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         self.heard = False  # the device sent something
         self.readable = False  # a payload was readable with the key
         self.unreadable = False  # a payload was not
+        self._other_key_seen = False  # see other_key_seen
         self._key_read_at: float | None = None  # last readable one (see key_proven)
         self.enable_debug(enable_debug)
 
@@ -1265,6 +1266,32 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             and time.monotonic() - self._key_read_at < KEY_PROOF_AGE
         )
 
+    @property
+    def other_key_seen(self) -> bool:
+        """The device answered, and used a key that is not the local key.
+
+        Unlike key_in_doubt and handshake_failed, this is never the result of
+        silence, a dropped connection or a device that is busy or full. 3.4 and
+        later: it answered the handshake under another key. 3.2/3.3: it sent
+        something encrypted that the local key does not open, and nothing on
+        this connection was readable.
+        """
+        return self._other_key_seen and not self.readable
+
+    def _is_sealed_with_another_key(self, payload: bytes) -> bool:
+        """Whether a 3.2/3.3 payload is AES data that the local key does not open.
+
+        With the right key the padding is always correct; with another one it is
+        by chance, about once in 255 times. Text sent in the clear, or a payload
+        that is not whole blocks, says nothing.
+        """
+        if not payload or len(payload) % 16 or all(9 <= b < 127 for b in payload):
+            return False
+        decryptor = AESCipher(self.real_local_key).cipher.decryptor()
+        data = decryptor.update(payload) + decryptor.finalize()
+        pad = data[-1]
+        return not 1 <= pad <= 16 or data[-pad:] != bytes([pad]) * pad
+
     def _note_payload(self, readable: bool):
         """Keep what a received payload tells about the local key."""
         if readable:
@@ -1308,6 +1335,8 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 # self.debug("removing type_0d 3.x header=%r", payload)
 
             if self.version < 3.4:
+                if self._is_sealed_with_another_key(payload):
+                    self._other_key_seen = True
                 try:
                     # self.debug("decrypting=%r", payload)
                     payload = cipher.decrypt(payload, False)
@@ -1419,6 +1448,10 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
             )
             return False
 
+        # It answered; its frame is signed with the key it uses. Taken back below
+        # if its proof of the key is right after all.
+        self._other_key_seen = not rkey.crc_good
+
         payload = rkey.payload
         if self.version == 3.4:
             try:
@@ -1446,6 +1479,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         if not hmac.compare_digest(hmac_check, payload[16:48]):
             self.debug("session key negotiation step 2 failed HMAC check")
             return False
+        self._other_key_seen = False
 
         # self.debug("session local nonce: %r remote nonce: %r", self.local_nonce, self.remote_nonce)
         rkey_hmac = hmac.new(self.local_key, self.remote_nonce, sha256).digest()
