@@ -660,6 +660,7 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         # was refused ("data unvalid"). See may_ask_plainly.
         self._dp_id_query_works = False
         self._dp_id_refused: set[str] = set()
+        self._plainly_asked: set[str] = set()  # see plain_status
         # What this connection tells about the local key (see key_in_doubt).
         self.heard = False  # the device sent something
         self.readable = False  # a payload was readable with the key
@@ -756,6 +757,9 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
                 else:
                     self.dps_cache.setdefault("parent", {})
                     self.dps_cache["parent"].update(dps_payload)
+
+            if msg.cmd == CMDType.DP_QUERY and cid in self._plainly_asked:
+                self.dispatched_dps = {}  # a late answer to plain_status
 
             listener = self.listener and self.listener()
             if listener is not None:
@@ -1146,13 +1150,17 @@ class TuyaProtocol(asyncio.Protocol, ContextualLogger):
         """Ask one sub-device the plain way; {} if that is refused as well.
 
         Changes nothing about how this connection asks. TimeoutError: no answer.
+        The answer is no "dp triggered" event: it may hold the last press of a
+        scene button, read again after every reconnect.
         """
+        self._plainly_asked.add(cid)
         dev_type, self.dev_type = self.dev_type, "type_0a"
         try:
             payload = self._generate_payload(CMDType.DP_QUERY, nodeId=cid)
         finally:
             self.dev_type = dev_type
         reply = await self.exchange(CMDType.DP_QUERY, nodeID=cid, payload=payload)
+        self.dispatched_dps = {}
         if not isinstance(reply, dict) or reply.get("cid", cid) != cid:
             return {}
         if values := _values(reply):

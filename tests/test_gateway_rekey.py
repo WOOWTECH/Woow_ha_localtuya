@@ -251,6 +251,27 @@ async def test_the_other_key_ends_a_wait_once(monkeypatch, no_delay):
     assert run.api.refresh_calls == [fake.GW1]
 
 
+async def test_a_briefly_stale_relay_does_not_use_up_the_sign(monkeypatch, no_delay):
+    """Paired again, but the relay returns the old key for seven more minutes."""
+    run = runtime(relay_data("3.5"), OLD_KEY)
+    clock = Clock()
+    monkeypatch.setattr(relay_support, "time", clock)
+    refresher = run.hass.data[DOMAIN]["e1"].relay
+    asked = []
+    for minute in range(30):
+        if minute == 7:
+            run.broker.rotate_key(fake.GW1, NEW_KEY)
+        before = len(run.api.refresh_calls)
+        key = await refresher.refresh(fake.GW1, OLD_KEY, other_key_seen=True)
+        if len(run.api.refresh_calls) > before:
+            asked.append(minute)
+        if key == NEW_KEY:
+            break
+        clock.now += 60
+    # Five minutes apart, as always; without the sign the third is at minute 15.
+    assert asked == [0, 5, 10]
+
+
 @pytest.mark.parametrize("version", ["3.4", "3.5"])
 async def test_a_passing_refusal_asks_nothing(monkeypatch, version):
     refusals = coordinator.HANDSHAKE_FAILURES_BEFORE_REFRESH - 1

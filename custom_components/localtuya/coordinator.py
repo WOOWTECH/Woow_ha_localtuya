@@ -279,17 +279,24 @@ class TuyaDevice(TuyaListener, ContextualLogger):
     async def _ask_refused_subdevices_plainly(self, interface):
         """Last resort for a 3.3 hub that gave no sub-device's state by DP id.
 
-        Runs when every sub-device has finished connecting, so it cannot hold one
-        up: one query at a time, once per sub-device, only those the hub refused
-        (see TuyaProtocol.may_ask_plainly). A hub that leaves one unanswered, or
-        hangs up on it, or has no state for anyone, is not asked this way again
-        until the entry is reloaded.
+        No query starts while a sub-device is still connecting, so none is held up
+        and what the others got by DP id is known. One query at a time, once per
+        sub-device, only those the hub refused (see TuyaProtocol.may_ask_plainly).
+        If one stays unanswered, the connection drops meanwhile, or nobody has a
+        state, the hub is not asked this way again until the entry is reloaded.
         """
         caps = self._hub_caps
         if caps.get("plain_query") is False:
             return
         found = False
         for cid, subdevice in list(self.sub_devices.items()):
+            # async_connect() does not wait for a sub-device with a sleep time.
+            while connecting := [
+                task
+                for kid in self.sub_devices.values()
+                if (task := kid._task_connect) and not task.done()
+            ]:
+                await asyncio.wait(connecting)
             if self._interface is not interface or self.is_closing:
                 return
             if (

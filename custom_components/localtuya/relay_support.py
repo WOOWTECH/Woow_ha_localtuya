@@ -434,12 +434,17 @@ class RelayKeyRefresher:
         """End the longer wait: the gateway answered with a key that is not `key`.
 
         An unstable connection cannot cause this. Another Tuya device that got the
-        gateway's IP address can, so it counts once for each key: at most one
-        question more than without it, until the entry is reloaded.
+        gateway's IP address can, so it counts once for each key until the entry is
+        reloaded: at most one question more than without it while the service
+        answers, a few more if that fails as well (its shorter waits then apply).
+        It is not used up while the minimum gap (_not_before) is what holds the
+        question back.
         """
         now = time.monotonic()
         used = self._disproved.setdefault(gateway_id, set())
-        if key in used or now >= self._quiet_until.get(gateway_id, 0):
+        if key in used or self._quiet_until.get(gateway_id, 0) <= max(
+            now, self._not_before.get(gateway_id, 0)
+        ):
             return False
         used.add(key)
         self._quiet_until.pop(gateway_id)
@@ -542,11 +547,12 @@ class RelayKeyRefresher:
                     gateway_id[:6],
                     type(ex).__name__,
                 )
-            self._not_before[gateway_id] = time.monotonic() + wait
+            now = time.monotonic()  # one reading: the two waits are compared
+            self._not_before[gateway_id] = now + wait
             if unchanged:
                 times = self._unchanged.get(gateway_id, 0) + 1
                 self._unchanged[gateway_id] = times
-                self._quiet_until[gateway_id] = time.monotonic() + self._doubled(
+                self._quiet_until[gateway_id] = now + self._doubled(
                     times, UNCHANGED_BACKOFF_MAX
                 )
             return self.current_key(gateway_id)

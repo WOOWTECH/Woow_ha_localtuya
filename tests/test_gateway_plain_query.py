@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .loopback_hub import CONTROL, CONTROL_NEW, DP_QUERY, LoopbackHub
 from custom_components.localtuya import coordinator
@@ -28,6 +28,7 @@ _RUNNING_LOOP = asyncio.get_running_loop
 KEY = "gatewaylocalkey1"
 A, B, C = "a4c101", "a4c102", "a4c103"
 STATES = {A: {"1": True}, B: {"1": False}, C: {"1": True}}
+SLEEPS = {"device_sleep_time": 3600}
 PLAIN_ONLY = {"plain_child_queries": True, "reply": "nothing"}
 
 
@@ -145,6 +146,84 @@ async def test_one_refusal_on_a_hub_that_answers_by_dp_id(monkeypatch):
             assert A in ha.gateway._interface._dp_id_refused
             assert ha.kids[B]._status == STATES[B]
             assert plainly_asked(hub) == []
+
+
+@pytest.mark.parametrize("on_plain", [None, "hang_up"])
+async def test_no_plain_query_while_a_sleeping_one_still_connects(
+    monkeypatch, on_plain
+):
+    """The round that connects them does not wait for one with a sleep time."""
+    states = {A: None, B: STATES[B]}
+    async with LoopbackHub(
+        KEY, children=states, slow={B: 0.15}, on_plain=on_plain
+    ) as hub:
+        async with running(monkeypatch, hub, **{B: SLEEPS}) as ha:
+            assert A in ha.gateway._interface._dp_id_refused
+            assert ha.kids[B]._status["1"] == STATES[B]["1"]
+            assert plainly_asked(hub) == []
+            assert hub.connections == 1
+
+
+@pytest.mark.parametrize("asleep", [(), (B,)])
+async def test_sub_devices_with_a_sleep_time_are_read_too(monkeypatch, asleep):
+    async with LoopbackHub(KEY, children=STATES, mute=asleep, **PLAIN_ONLY) as hub:
+        async with running(monkeypatch, hub, **{c: SLEEPS for c in STATES}) as ha:
+            read = [cid for cid in STATES if cid not in asleep]
+            assert plainly_asked(hub) == read
+            for cid in read:
+                assert ha.kids[cid]._status["1"] == STATES[cid]["1"]
+
+
+def triggered(gateway):
+    """The values of localtuya_device_dp_triggered events, as they come."""
+    values = []
+    gateway.hass.bus.async_listen(
+        "localtuya_device_dp_triggered",
+        callback(lambda event: values.append(event.data["value"])),
+    )
+    return values
+
+
+@pytest.mark.parametrize("plain_only", [True, False])
+async def test_a_button_is_not_pressed_by_a_reconnect(monkeypatch, plain_only):
+    """The hub keeps the last press. By DP id it is an event, as it was before."""
+    monkeypatch.setattr(coordinator, "reconnect_delay", lambda *a, **k: 0)
+    behaviour = PLAIN_ONLY if plain_only else {}
+    async with LoopbackHub(KEY, children={A: {"1": "click"}}, **behaviour) as hub:
+        async with running(monkeypatch, hub) as ha:
+            events = triggered(ha.gateway)
+            hub.report(A, {"1": "click"})
+            await asyncio.sleep(0.1)
+            assert events == ["click"]
+            ha.round.clear()
+            for writer in list(hub._writers):
+                writer.close()
+            await asyncio.wait_for(ha.round.wait(), 5)
+            await asyncio.sleep(0.1)
+            assert ha.kids[A]._status == {"1": "click"}
+            assert plainly_asked(hub) == ([A, A] if plain_only else [])
+            assert (events == ["click"]) is plain_only
+            del events[:]
+            hub.report(A, {"1": "click"})
+            await asyncio.sleep(0.1)
+            assert events == ["click"]
+
+
+async def test_a_late_answer_to_a_plain_query_is_no_event(monkeypatch):
+    states = {A: {"1": "click"}}
+    async with LoopbackHub(
+        KEY, children=states, reply="nothing", on_plain="ignore"
+    ) as hub:
+        async with running(monkeypatch, hub) as ha:
+            events = triggered(ha.gateway)
+            hub.report(A, {"1": "hold"})  # its first value is no event
+            hub.report(A, {"1": "hold"})
+            await asyncio.sleep(0.1)
+            assert events == ["hold"]
+            hub.report(A, {"1": "click"}, cmd=DP_QUERY, seqno=1)
+            await asyncio.sleep(0.1)
+            assert ha.kids[A]._status == {"1": "click"}
+            assert events == ["hold"]
 
 
 async def test_outside_relay_mode_nothing_more_is_asked(monkeypatch):
