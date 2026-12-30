@@ -437,8 +437,8 @@ class RelayKeyRefresher:
         gateway's IP address can, so it counts once for each key until the entry is
         reloaded: at most one question more than without it while the service
         answers, a few more if that fails as well (its shorter waits then apply).
-        It is not used up while the minimum gap (_not_before) is what holds the
-        question back.
+        It is not used up when it could not bring the question forward, because
+        the minimum gap (_not_before) ends later than the longer wait.
         """
         now = time.monotonic()
         used = self._disproved.setdefault(gateway_id, set())
