@@ -132,6 +132,9 @@ def fake_hass(discovered=None):
     hass = SimpleNamespace(data={DOMAIN: {}}, config_entries=Mock())
     # The test harness stubs asyncio.create_task out, so give hass a real one.
     hass.async_create_task = lambda coro, *a, **k: asyncio.ensure_future(coro)
+    hass.async_create_background_task = hass.async_create_task
+    hass.is_stopping = False
+    hass.bus = SimpleNamespace(async_listeners=dict)
     if discovered is not None:
         hass.data[DOMAIN][DATA_DISCOVERY] = SimpleNamespace(devices=discovered)
     return hass
@@ -1521,7 +1524,7 @@ async def test_no_datapoints_from_the_cloud_is_not_blamed_on_the_sensor(
 
     assert res["errors"] == {"base": "no_devices_added_specs"}
     details = res["description_placeholders"]["details"]
-    assert CLOUD_REASON in details and "wake" not in details
+    assert CLOUD_REASON in details and "operate the device" not in details
     assert flow._relay_data["gateways"] == []
     for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
         config = _json(LOCALTUYA_DIR / name)["config"]
@@ -1594,8 +1597,9 @@ async def test_adding_one_device_by_hand_says_why_it_has_no_datapoints(
 
     res = await submit(C1, "a4c101")
     assert res["errors"] == {"base": "specs_unavailable"}
+    lan.iface.key_proven = True
     res = await submit(C2, "a4c102")  # its specs did arrive: the device's own matter
-    assert res["errors"] == {"base": "empty_dps"}
+    assert res["errors"] == {"base": "sub_device_silent"}
     for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
         assert "specs_unavailable" in _json(LOCALTUYA_DIR / name)["options"]["error"]
 

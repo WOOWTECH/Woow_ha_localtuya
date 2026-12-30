@@ -41,6 +41,8 @@ async def _handler(monkeypatch, *, no_cloud=False, discovered=None):
 
     # The harness stubs asyncio.create_task out, so give hass a real one.
     hass.async_create_task = lambda coro, *a, **k: asyncio.ensure_future(coro)
+    hass.async_create_background_task = hass.async_create_task
+    hass.is_stopping = False
     # No hub on the test network: fail the shared session fast.
     monkeypatch.setattr(config_flow.pytuya, "connect", AsyncMock(side_effect=OSError(113, "unreachable")))
     monkeypatch.setattr(config_flow, "GATEWAY_CONNECT_RETRY_DELAY", 0)

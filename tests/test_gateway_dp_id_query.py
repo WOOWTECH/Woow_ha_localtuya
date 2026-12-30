@@ -181,6 +181,26 @@ async def test_a_hub_that_answers_plain_child_queries_needs_no_dp_ids(
         assert child_queries(hub) == []
 
 
+@pytest.mark.parametrize("reply", ["silent", "nothing"])
+async def test_an_ir_sender_listed_first_does_not_change_how_others_are_asked(
+    monkeypatch, broker, reply
+):
+    """It is never queried, so the hub is asked for the proof of its key first.
+
+    "data unvalid" to that must not switch the shared connection to queries by
+    DP id: this hub answers only the plain ones.
+    """
+    broker.rows = [
+        row(SENSOR, SENSOR_NODE, "wnykq", "ir_send"),
+        row(CHILD, NODE),
+    ]
+    async with LoopbackHub(KEY, plain_child_queries=True, reply=reply) as hub:
+        aim_at(monkeypatch, hub)
+        result = await onboard()
+        assert CHILD in result["devices"], result
+        assert child_queries(hub) == []
+
+
 async def test_a_sleeping_child_does_not_block_an_awake_one(monkeypatch, broker):
     broker.rows = [
         row(SENSOR, SENSOR_NODE, "pir", "switch_1"),  # listed first, asleep
