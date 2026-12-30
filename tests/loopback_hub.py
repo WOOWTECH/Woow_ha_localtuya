@@ -6,7 +6,8 @@ names its DPs (CONTROL_NEW, every value null).
 
 3.4 / 3.5: the device side of the session key negotiation, then heartbeats, the
 sub-device online list and status queries. A client holding another key is hung
-up on, or ignored (`refuses="silent"`).
+up on, ignored (`refuses="silent"`), or answered under the hub's own key
+(`refuses="answer"`; whether a real gateway ever does that is not known).
 """
 
 import asyncio
@@ -219,6 +220,10 @@ class LoopbackHub:
                 self.refused += 1
                 if self.refuses == "close":
                     return
+                if self.refuses == "answer":
+                    proof = hmac.new(key, bytes(16), sha256).digest()
+                    writer.write(self._frame_34(key, 1, NEG_RESP, remote_nonce + proof))
+                    await writer.drain()
                 continue
             seqno, cmd, payload = frame
             if cmd == NEG_START:
