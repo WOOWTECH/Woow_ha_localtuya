@@ -943,6 +943,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
         self.discovered_devices = allDevices
         texts = await flow_texts(self.hass)
+        add_manually = texts.get("add_manually", "Add Device Manually")
+        placeholders["add_manually"] = add_manually  # the text names this choice
         devices = {}
         # To avoid duplicated entities we will get all devices in every hub.
         entries = self.hass.config_entries.async_entries(DOMAIN)
@@ -963,7 +965,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             data_schema=devices_schema(
                 devices,
                 self.cloud_data.device_list,
-                custom_label=texts.get("add_manually", "Add Device Manually"),
+                custom_label=add_manually,
             ),
             errors=errors,
             description_placeholders=placeholders,
@@ -1689,8 +1691,11 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         # entity has been added
         schema = PICK_ENTITY_SCHEMA
         if self.selected_platform is not None:
+            # A ticked box wins over the type chosen above it, so leave it to the
+            # user while a data point they typed themselves is not used yet.
+            finish = not await self.typed_dps_left()
             schema = schema.extend(
-                {vol.Required(NO_ADDITIONAL_ENTITIES, default=True): bool}
+                {vol.Required(NO_ADDITIONAL_ENTITIES, default=finish): bool}
             )
 
         return self.async_show_form(step_id="pick_entity_type", data_schema=schema)
@@ -1851,6 +1856,16 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             if dp not in used_dps:
                 available_dps.append(dp_string)
         return available_dps
+
+    async def typed_dps_left(self) -> set[str]:
+        """The data points typed by hand that no entity uses yet."""
+        typed = set((self.device_data.get(CONF_MANUAL_DPS) or "").split(","))
+        left = typed - {"", WRITE_ONLY_MARKER}
+        for entity in self.entities if left else []:
+            left -= await self.hass.async_add_import_executor_job(
+                dps_used_by, entity, self.dps_strings
+            )
+        return left
 
     @property
     def current_entity(self):
@@ -2318,6 +2333,17 @@ def flow_schema(platform, dps_strings):
     """Return flow schema for a specific platform."""
     integration_module = ".".join(__name__.split(".")[:-1])
     return import_module("." + platform, integration_module).flow_schema(dps_strings)
+
+
+def dps_used_by(entity: dict, dps_strings: list) -> set[str]:
+    """The DP numbers an entity refers to: its own and those in its DP fields."""
+    offered = col_to_select(dps_strings, is_dps=True).config["options"]
+    fields = [CONF_ID] + [
+        str(key)
+        for key, field in flow_schema(entity[CONF_PLATFORM], dps_strings).items()
+        if getattr(field, "config", {}).get("options") == offered
+    ]
+    return {str(entity[field]) for field in fields if field in entity}
 
 
 GATEWAY_CONNECT_ATTEMPTS = 4

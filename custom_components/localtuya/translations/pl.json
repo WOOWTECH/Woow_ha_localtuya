@@ -63,7 +63,7 @@
             },
             "add_device": {
                 "title": "Wybierz urządzenie do skonfigurowania",
-                "description": "Kompatybilne urządzenia Tuya w Twojej sieci lokalnej są wykrywane automatycznie po skonfigurowaniu ich w aplikacji Tuya. Jeśli nie widzisz oczekiwanego urządzenia, wybierz z menu rozwijanego opcję „Dodaj urządzenie ręcznie”.",
+                "description": "Kompatybilne urządzenia Tuya w Twojej sieci lokalnej są wykrywane automatycznie po skonfigurowaniu ich w aplikacji Tuya. Jeśli nie widzisz oczekiwanego urządzenia, wybierz z menu rozwijanego opcję „{add_manually}”.",
                 "data": {
                     "selected_device": "Znalezione urządzenia",
                     "mass_configure": "Skonfiguruj automatycznie wszystkie rozpoznane urządzenia"

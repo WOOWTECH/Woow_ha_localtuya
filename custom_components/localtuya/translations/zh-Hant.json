@@ -64,7 +64,7 @@
             },
             "gateway_added": {
                 "title": "網關已加入",
-                "description": "{gateway}：新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n要再加入另一個網關嗎？",
+                "description": "{gateway}：新增 {added} 個子設備，已存在 {skipped} 個，失敗 {failed} 個。{details}\n\n目前還沒有儲存，選「完成」才會儲存。先關掉這個畫面的話，這次加入的內容都不會留下。\n\n要再加入另一個網關嗎？",
                 "menu_options": {
                     "gateway": "再加入另一個網關",
                     "finish": "完成"
@@ -182,7 +182,7 @@
             },
             "add_device": {
                 "title": "選擇要設定的設備",
-                "description": "已在手機 App 中設定好的相容設備，會在您的區域網路上自動找到。如果沒看到要找的設備，請在下拉選單中選擇 `Add Device Manually`（手動新增設備）。",
+                "description": "已在手機 App 中設定好的相容設備，會在您的區域網路上自動找到。如果沒看到要找的設備，請在下拉選單中選擇「{add_manually}」。",
                 "data": {
                     "selected_device": "找到的設備",
                     "mass_configure": "自動設定所有可辨識的設備"

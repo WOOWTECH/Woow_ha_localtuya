@@ -63,7 +63,7 @@
             },
             "add_device": {
                 "title": "Scegli il dispositivo da configurare",
-                "description": "I dispositivi Tuya compatibili nella tua rete locale vengono scoperti automaticamente una volta configurati nell'app Tuya. Se non vedi il dispositivo previsto, scegli `Add Device Manually` dal menu a discesa.",
+                "description": "I dispositivi Tuya compatibili nella tua rete locale vengono scoperti automaticamente una volta configurati nell'app Tuya. Se non vedi il dispositivo previsto, scegli `{add_manually}` dal menu a discesa.",
                 "data": {
                     "selected_device": "Dispositivi trovati"
                 }

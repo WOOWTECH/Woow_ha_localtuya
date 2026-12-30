@@ -63,7 +63,7 @@
       },
       "add_device": {
         "title": "Yapılandırılacak cihazı seçin",
-        "description": "Yerel ağınızdaki uyumlu Tuya cihazları, Tuya uygulamasında kurulumları yapıldıktan sonra otomatik olarak keşfedilir. Beklediğiniz cihazı göremiyorsanız, açılır menüden `Cihazı manuel ekle` seçeneğini belirleyin.",
+        "description": "Yerel ağınızdaki uyumlu Tuya cihazları, Tuya uygulamasında kurulumları yapıldıktan sonra otomatik olarak keşfedilir. Beklediğiniz cihazı göremiyorsanız, açılır menüden `{add_manually}` seçeneğini belirleyin.",
         "data": {
           "selected_device": "Keşfedilen cihazlar",
           "mass_configure": "Tüm tanınan cihazları otomatik olarak yapılandır"

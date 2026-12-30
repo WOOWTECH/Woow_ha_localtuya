@@ -96,6 +96,8 @@ async def test_bulk_add_summary_in_traditional_chinese(tmp_path, monkeypatch):
         form = await submit(hass, menu, {"next_step_id": "add_device"})
         assert any("子設備" in label for label in labels(form, "selected_device"))
         assert "手動新增設備" in labels(form, "selected_device")
+        text = await description(hass, form)
+        assert "「手動新增設備」" in text and "Manually" not in text, text
 
         summary = await submit(
             hass, form, {"selected_device": NEW, "mass_configure": True}
@@ -109,6 +111,22 @@ async def test_bulk_add_summary_in_traditional_chinese(tmp_path, monkeypatch):
         assert done["type"] == "create_entry"
         await settle(hass)
         assert set(entry.data["devices"]) == {C1, NEW}
+
+
+def test_every_language_names_the_manual_choice_as_the_list_shows_it():
+    """The list follows the system language, the text the user's: one source."""
+    for path in (LOCALTUYA / "translations").glob("*.json"):
+        texts = json.loads(path.read_text(encoding="utf-8"))
+        text = texts["options"]["step"]["add_device"]["description"]
+        assert text.count("{add_manually}") == 1, path.name
+
+
+def test_the_gateway_added_menu_says_what_saves():
+    for name in ("strings.json", "translations/en.json", "translations/zh-Hant.json"):
+        texts = json.loads((LOCALTUYA / name).read_text(encoding="utf-8"))
+        step = texts["config"]["step"]["gateway_added"]
+        saves = "選「{}」才會儲存" if "zh" in name else "choose {} to save"
+        assert saves.format(step["menu_options"]["finish"]) in step["description"]
 
 
 async def test_by_ip_gateway_summaries_are_translated(tmp_path, monkeypatch):

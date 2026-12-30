@@ -64,7 +64,7 @@
             },
             "add_device": {
                 "title": "Chọn thiết bị để cấu hình",
-                "description": "Các thiết bị Tuya tương thích trong mạng nội bộ sẽ được tự động phát hiện sau khi đã cài đặt trong app Tuya. Nếu không thấy thiết bị mong muốn, chọn `Thêm thiết bị thủ công` trong danh sách.",
+                "description": "Các thiết bị Tuya tương thích trong mạng nội bộ sẽ được tự động phát hiện sau khi đã cài đặt trong app Tuya. Nếu không thấy thiết bị mong muốn, chọn `{add_manually}` trong danh sách.",
                 "data": {
                     "selected_device": "Thiết bị đã phát hiện",
                     "mass_configure": "Tự động cấu hình tất cả thiết bị nhận diện được"

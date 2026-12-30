@@ -166,6 +166,80 @@ async def test_typed_data_points_add_a_silent_sub_device(
         assert hass.states.get(lamp).state == "on"
 
 
+def finish_ticked(form):
+    field = next(k for k in form["data_schema"].schema if k == "no_additional_entities")
+    return field.default()
+
+
+async def first_switch(hass, entry, typed, **fields):
+    """Type data points, then add a switch on DP 1; the form that comes back."""
+    form = await by_hand(hass, entry, **typed)
+    form = await submit(hass, form, {"next_step_id": "pick_entity_type"})
+    form = await submit(hass, form, {"platform_to_add": "switch"})
+    form = await submit(hass, form, {"id": "1", "friendly_name": "One", **SWITCH, **fields})
+    assert form["step_id"] == "pick_entity_type", form
+    return form
+
+
+SWITCH = {"restore_on_reconnect": False, "is_passive_entity": False}
+
+
+async def test_a_typed_data_point_without_entity_is_not_lost(tmp_path, monkeypatch):
+    """Just sending the form goes on to the next number instead of finishing."""
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, _lan):
+        form = await first_switch(hass, entry, {"manual_dps_strings": "1,2"})
+        assert finish_ticked(form) is False
+        form = await submit(hass, form, {"platform_to_add": "switch"})
+        assert form["step_id"] == "configure_entity", form
+        done = await submit(hass, form, {"id": "2", "friendly_name": "Two", **SWITCH})
+        assert done["type"] == "create_entry", done
+        await settle(hass)
+        entities = entry.data["devices"][NEW]["entities"]
+        assert [entity["id"] for entity in entities] == ["1", "2"]
+
+
+@pytest.mark.parametrize(
+    "typed, fields, known, ticked",
+    [
+        # 7 is typed and used by the switch; 9 is only in the cloud's list.
+        ("1,7", {"current": "7"}, {"9": "countdown"}, True),
+        ("1,7", {}, {"9": "countdown"}, False),
+        ("1", {}, {"9": "countdown"}, True),
+        ("0,1", {}, {"9": "countdown"}, True),  # 0 only marks a write-only device
+        (None, {}, {"1": "switch_1", "9": "countdown"}, True),  # none typed
+    ],
+)
+async def test_finish_is_ticked_once_the_typed_data_points_are_used(
+    tmp_path, monkeypatch, typed, fields, known, ticked
+):
+    def answer(path, gateway):
+        reply = nothing_known(True)(path, gateway)
+        reply["children"][1]["dps_data"] = {
+            dp: {"id": int(dp), "code": code, "type": "Integer", "values": "{}"}
+            for dp, code in known.items()
+        }
+        return reply
+
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(tmp_path, monkeypatch, one_gateway(), answer=answer) as (
+        hass,
+        entry,
+        lan,
+    ):
+        lan.state[NODE] = {"1": True}
+        typed = {"manual_dps_strings": typed} if typed else {}
+        form = await first_switch(hass, entry, typed, **fields)
+        assert finish_ticked(form) is ticked
+        # Ticking it still finishes, whatever is left.
+        done = await submit(hass, form, {"no_additional_entities": True})
+        assert done["type"] == "create_entry", done
+
+
 def suggested(form, name):
     field = next(k for k in form["data_schema"].schema if k == name)
     return (field.description or {}).get("suggested_value")
