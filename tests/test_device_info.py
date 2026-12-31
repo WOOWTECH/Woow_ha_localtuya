@@ -41,7 +41,11 @@ def device_info_of(monkeypatch, has_via_device_id, registered=True, **device):
 
 
 def link(info):
-    return {key: info[key] for key in ("via_device", "via_device_id") if info.get(key)}
+    # A dict on older HA, a dataclass since 2026.12, which refuses dict-style access.
+    fields = info if isinstance(info, dict) else info.as_dict()
+    return {
+        key: fields[key] for key in ("via_device", "via_device_id") if fields.get(key)
+    }
 
 
 def test_older_ha_links_by_identifier(monkeypatch):
