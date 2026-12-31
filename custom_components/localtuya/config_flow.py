@@ -1598,6 +1598,11 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 } - set(user_input)
                 defaults = {k: v for k, v in defaults.items() if k not in cleared}
                 defaults |= user_input
+            if defaults.get(CONF_PROTOCOL_VERSION) == "auto":
+                # Stored by earlier versions; this form has no such choice.
+                defaults.pop(CONF_PROTOCOL_VERSION)
+                if version := self._version_at(defaults[CONF_HOST]):
+                    defaults[CONF_PROTOCOL_VERSION] = version
             schema = schema_suggested_values(
                 options_schema(self.entities, platform_names), **defaults
             )
@@ -1650,6 +1655,24 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             data_schema=schema,
             errors=errors,
             description_placeholders=placeholders,
+        )
+
+    def _version_at(self, host: str) -> str | None:
+        """The protocol version in use at this address, as far as it is known."""
+        gateway = self.localtuya_data.devices.get(host)
+        discovery = self.hass.data[DOMAIN].get(DATA_DISCOVERY)
+        found = find_discovered_by_ip(discovery.devices, host) if discovery else None
+        versions = [
+            getattr(getattr(gateway, "_interface", None), "version", None),
+            (found or {}).get(CONF_TUYA_VERSION),
+            *(
+                device.get(CONF_PROTOCOL_VERSION)
+                for device in self.config_entry.data[CONF_DEVICES].values()
+                if device.get(CONF_HOST) == host
+            ),
+        ]
+        return next(
+            (str(v) for v in versions if str(v) in SUPPORTED_PROTOCOL_VERSIONS), None
         )
 
     async def async_step_auto_configure_device(self, user_input=None):
@@ -2656,6 +2679,8 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
         ):
             interface = existed_interface._interface
             close = False
+            if auto_protocol:
+                conf_protocol = str(interface.version)
         else:
             # If 'auto' will be loop through supported protocols.
             for ver in SUPPORTED_PROTOCOL_VERSIONS:
