@@ -5,7 +5,29 @@ to the hub connection after a reload, and the connection dropped every one
 to two minutes; a mains-powered switch holding it was stable.
 """
 
-from custom_components.localtuya import device_setup_order, gateway_config_from_subdevice
+import inspect
+
+import pytest
+from homeassistant.config_entries import ConfigEntry, ConfigEntryDisabler
+
+from custom_components.localtuya import (
+    config_flow,
+    device_setup_order,
+    gateway_config_from_subdevice,
+)
+
+from .real_ha import (
+    C1,
+    C2,
+    C3,
+    GW1,
+    HOST1,
+    Discovery,
+    options_flow,
+    running,
+    settle,
+    two_gateways,
+)
 
 HOST = "192.168.1.50"
 
@@ -39,3 +61,61 @@ def test_gateway_config_drops_the_donor_quirks():
     # The donor's own config is untouched.
     assert donor["device_sleep_time"] == 1800
     assert donor["manual_dps_strings"] == "0,4"
+
+
+@pytest.mark.parametrize(
+    "known, version",
+    [("broadcast", 3.4), ("sibling", 3.1), ("nothing", 3.3)],
+)
+async def test_a_stored_auto_does_not_stop_the_gateway(
+    tmp_path, monkeypatch, known, version
+):
+    """Earlier releases stored it; float("auto") failed at every attempt."""
+    announced = {GW1: {"ip": HOST1, "gwId": GW1, "version": "3.4"}}
+    if known == "broadcast":
+        monkeypatch.setattr(Discovery, "seed", announced)
+    data = two_gateways()
+    del data["devices"][C3]
+    data["devices"][C1]["protocol_version"] = "auto"
+    data["devices"][C2]["protocol_version"] = "3.1" if known == "sibling" else "auto"
+    async with running(tmp_path, monkeypatch, data) as (hass, entry, lan):
+        gateway = hass.data["localtuya"][entry.entry_id].devices[HOST1]
+        assert gateway.connected
+        assert lan.asked == [(HOST1, version)]
+        assert entry.data["devices"][C1]["protocol_version"] == "auto"
+
+        # An announcement that comes later counts at the next attempt.
+        hass.data["localtuya"]["discovery"].devices = announced
+        await gateway.abort_connect()
+        await gateway.async_connect()
+        assert gateway.connected
+        assert lan.asked[1:] == [(HOST1, 3.4)]
+
+
+async def test_an_entry_without_devices_does_not_stop_adding_one(tmp_path, monkeypatch):
+    async with running(tmp_path, monkeypatch, two_gateways()) as (hass, entry, _lan):
+        extra = (
+            {"subentries_data": []}
+            if "subentries_data" in inspect.signature(ConfigEntry).parameters
+            else {}
+        )
+        other = ConfigEntry(
+            domain="localtuya",
+            title="other",
+            version=entry.version,
+            minor_version=1,
+            data={},
+            options={},
+            source="user",
+            unique_id="other",
+            discovery_keys={},
+            disabled_by=ConfigEntryDisabler.USER,
+            **extra,
+        )
+        await hass.config_entries.async_add(other)
+        await settle(hass)
+        form = await options_flow(hass, entry, "add_device")
+        assert form["step_id"] == "add_device", form
+        runtime = hass.data["localtuya"][entry.entry_id]
+        added = await config_flow.setup_localtuya_devices(hass, runtime, {}, {})
+        assert added == ({}, {})

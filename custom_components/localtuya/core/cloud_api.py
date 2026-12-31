@@ -219,20 +219,28 @@ class TuyaCloudApi:
         if not (resp := await self.async_make_request("GET", TOKEN_URL)):
             return self._logger.debug(f"Failed to retrieve a valid token")
 
-        if not resp["success"]:
-            return f"Error {resp['code']}: {resp['msg']}"
+        try:
+            if not resp["success"]:
+                return f"Error {resp['code']}: {resp['msg']}"
 
-        req_results = resp["result"]
+            req_results = resp["result"]
+            expire_time = int(req_results.get("expire_time", 3600))
+            access_token = req_results["access_token"]
+            if not access_token or not isinstance(access_token, str):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Raised, it would make everyone who waits ask again.
+            return self._logger.debug("The answer to the token request is unusable")
 
-        expire_time = int(req_results.get("expire_time", 3600))
         self._token_expire_time = int(time.time()) + expire_time
-        self._access_token = resp["result"]["access_token"]
+        self._access_token = access_token
         return "ok"
 
     async def async_get_devices_list(self, force_update=False) -> str | None:
         """Obtain the list of devices associated to a user. - force_update will ignore last update check.
 
-        Returns "ok", what the cloud refused with, or None: no answer or too soon.
+        Returns "ok" (also when the list is recent enough not to ask again), what
+        the cloud refused with, or None: no answer.
         """
         interval = (
             DEVICES_UPDATE_INTERVAL_FORCED if force_update else DEVICES_UPDATE_INTERVAL
@@ -241,7 +249,8 @@ class TuyaCloudApi:
             self.device_list
             and int(time.time()) - (self._last_devices_update + interval) < 0
         ):
-            return self._logger.debug(f"Devices has been updated a minutes ago.")
+            self._logger.debug(f"Devices has been updated a minutes ago.")
+            return "ok"
 
         if not (
             resp := await self.async_make_request(
@@ -388,17 +397,18 @@ class TuyaCloudApi:
 
     async def async_connect(self):
         """Connect to cloudAPI"""
+        # Warnings go without the prefix of the other lines: it is part of the user id.
+        warning = self._logger.logger.warning
         if (res := await self.async_get_access_token()) and res != "ok":
-            self._logger.warning("Cloud API connection failed: %s", res)
+            warning("Cloud API connection failed: %s", res)
             return "authentication_failed", res
         if res and (res := await self.async_get_devices_list()) and res != "ok":
-            self._logger.warning("Cloud API connection failed: %s", res)
+            warning("Cloud API connection failed: %s", res)
             return "device_list_failed", res
         if res:
             self._logger.info("Cloud API connection succeeded.")
         else:
-            # Without the prefix of the other lines: it is part of the user id.
-            self._logger.logger.warning(
+            warning(
                 "Cloud API connection failed: the cloud could not be reached, or did not answer properly"
             )
         return True, res

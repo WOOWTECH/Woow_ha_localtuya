@@ -41,14 +41,18 @@ from .const import (
     CONF_LOCAL_KEY,
     CONF_NODE_ID,
     CONF_NO_CLOUD,
+    CONF_PROTOCOL_VERSION,
     CONF_TUYA_IP,
+    CONF_TUYA_VERSION,
     DATA_DISCOVERY,
     DOMAIN,
     DeviceConfig,
     RESTORE_STATES,
+    SUPPORTED_PROTOCOL_VERSIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
+DEFAULT_PROTOCOL_VERSION = "3.3"  # as in the form that reconfigures a device
 RECONNECT_INTERVAL = timedelta(seconds=5)
 RECONNECT_MAX_INTERVAL = timedelta(seconds=60)
 RECONNECT_HUB_MAX_INTERVAL = timedelta(seconds=10)
@@ -90,6 +94,27 @@ def reconnect_delay(
         factor *= 2
     cap = RECONNECT_HUB_MAX_INTERVAL if hub else RECONNECT_MAX_INTERVAL
     return min(base * factor, cap.total_seconds())
+
+
+def known_protocol_version(
+    hass: HomeAssistant, entry: ConfigEntry, host: str
+) -> str | None:
+    """The version announced from this address, or stored for a device there."""
+    from .core.helpers import find_discovered_by_ip
+
+    discovery = hass.data[DOMAIN].get(DATA_DISCOVERY)
+    found = find_discovered_by_ip(discovery.devices, host) if discovery else None
+    versions = [
+        (found or {}).get(CONF_TUYA_VERSION),
+        *(
+            device.get(CONF_PROTOCOL_VERSION)
+            for device in entry.data[CONF_DEVICES].values()
+            if device.get(CONF_HOST) == host
+        ),
+    ]
+    return next(
+        (str(v) for v in versions if str(v) in SUPPORTED_PROTOCOL_VERSIONS), None
+    )
 
 
 class HassLocalTuyaData(NamedTuple):
@@ -391,7 +416,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
                         self._device_config.host,
                         self._device_config.id,
                         self.local_key,
-                        float(self._device_config.protocol_version),
+                        self._protocol_version(),
                         self._device_config.enable_debug,
                         self,
                     )
@@ -575,6 +600,18 @@ class TuyaDevice(TuyaListener, ContextualLogger):
                 self._task_reconnect = asyncio.create_task(self._async_reconnect())
 
         self._task_connect = None
+
+    def _protocol_version(self) -> float:
+        """The version to connect with.
+
+        Earlier releases could store "auto". Looked up at every attempt: the
+        device may announce itself only after Home Assistant started.
+        """
+        version = self._device_config.protocol_version
+        if version == "auto":
+            host = self._device_config.host
+            version = known_protocol_version(self.hass, self._entry, host)
+        return float(version or DEFAULT_PROTOCOL_VERSION)
 
     def _queries_by_dp_id(self) -> bool:
         """Whether this entry may ask sub-devices by DP id (relay mode)."""
