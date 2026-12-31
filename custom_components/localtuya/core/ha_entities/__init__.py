@@ -203,6 +203,11 @@ def get_dp_values(dp: str, dps_data: dict, req_info: CLOUD_VALUE = None) -> dict
         # Fix type names.
         dp_type = DPType.INTEGER if dp_type == "Value" else dp_type
 
+    # The cloud calls a number "Integer" where it can be set and "value" where it
+    # can only be read, as for a sensor. Use it if nothing has to be guessed.
+    if dp_type == "Value" and {"min", "max", "scale", "step"} <= dp_values.keys():
+        dp_type = DPType.INTEGER
+
     # Integer values: min, max, scale, step
     if dp_values and dp_type == DPType.INTEGER:
         # We only need the scaling factor, other values will be scaled from via later on.

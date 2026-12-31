@@ -315,7 +315,7 @@ def _keep_known_datapoints(new: _GatewayState, old: _GatewayState) -> None:
             both = isinstance(fresh, dict) and isinstance(known, dict)
             merged[dp] = {**known, **fresh} if both else fresh
             # Without the specs an integer is typed "value", which the entity
-            # setup does not read: it would lose min, max, step and scale.
+            # setup reads only if it is complete: keep the word of the specs.
             if both and fresh.get("type") == "value":
                 if not known.get("type"):
                     del merged[dp]["type"]  # its "values" said what it is

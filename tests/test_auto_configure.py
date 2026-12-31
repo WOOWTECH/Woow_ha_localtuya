@@ -244,3 +244,18 @@ def test_sleeping_temperature_sensor_uses_product_temperature_dp():
     assert temperature["device_class"] == "temperature"
     assert temperature["unit_of_measurement"] == "°C"
     assert temperature["scaling"] == 0.01
+
+
+def test_a_read_only_number_follows_the_cloud():
+    """The cloud types it "value", in lower case, as in COVER_DEVICE_DATA. The
+    definition's own factor (0.01) is for when the cloud does not say."""
+    values = '{"type":"value","max":600,"min":-200,"scale":1,"step":1,"unit":"℃"}'
+    entry = {"code": "temp_current", "type": "value", "values": values}
+    data = {
+        "friendly_name": "Temperature sensor",
+        "dps_strings": ["1 ( code: temp_current , value: 235 )"],
+        "device_cloud_data": {"dps_data": {"1": entry}},
+    }
+    assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.1
+    entry["values"] = '{"type":"value","unit":"℃"}'
+    assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.01
