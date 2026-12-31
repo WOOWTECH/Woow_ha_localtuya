@@ -222,8 +222,11 @@ def col_to_select(
 
 
 # A local key or a cloud secret: dots, with the browser's button to look at it.
-# The form still gets the value, so sending it unchanged keeps it.
-SECRET_TEXT = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+# The form still gets the value, so sending it unchanged keeps it. "new-password":
+# the browser should not fill in the login of this Home Assistant.
+SECRET_TEXT = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="new-password")
+)
 
 CLOUD_CONFIGURE_SCHEMA = vol.Schema(
     {
@@ -733,17 +736,18 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
                     user_input[i] = ""
                 return await self._create_entry(user_input)
 
-            cloud_api, res = await attempt_cloud_connection(user_input)
+            if not (errors := empty_cloud_fields(user_input)):
+                cloud_api, res = await attempt_cloud_connection(user_input)
 
-            if not res:
-                return await self._create_entry(user_input)
-            errors["base"] = res["reason"]
-            # 1004 = Secret, 1106 = USER ID, 2009 = Client ID
-            if "1106" in res["msg"]:
-                res["msg"] = f"{res['msg']} Check UserID or country code!"
-            if "1004" in res["msg"]:
-                res["msg"] = f"{res['msg']} Check Secret Key!"
-            placeholders = {"msg": res["msg"]}
+                if not res:
+                    return await self._create_entry(user_input)
+                errors["base"] = res["reason"]
+                # 1004 = Secret, 1106 = USER ID, 2009 = Client ID
+                if "1106" in res["msg"]:
+                    res["msg"] = f"{res['msg']} Check UserID or country code!"
+                if "1004" in res["msg"]:
+                    res["msg"] = f"{res['msg']} Check Secret Key!"
+                placeholders = {"msg": res["msg"]}
 
         defaults = {}
         defaults.update(user_input or {})
@@ -854,23 +858,26 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
                 return self._update_entry(new_data, new_title=username)
 
-            cloud_api, res = await attempt_cloud_connection(user_input)
+            if not (errors := empty_cloud_fields(user_input)):
+                cloud_api, res = await attempt_cloud_connection(user_input)
 
-            if not res:
-                new_data = self.config_entry.data.copy()
-                new_data.update(user_input)
-                cloud_devs = cloud_api.device_list
-                for dev_id, dev in new_data[CONF_DEVICES].items():
-                    if CONF_MODEL not in dev and dev_id in cloud_devs:
-                        model = cloud_devs[dev_id].get(CONF_PRODUCT_NAME)
-                        new_data[CONF_DEVICES][dev_id][CONF_MODEL] = model
+                if not res:
+                    new_data = self.config_entry.data.copy()
+                    new_data.update(user_input)
+                    cloud_devs = cloud_api.device_list
+                    for dev_id, dev in new_data[CONF_DEVICES].items():
+                        if CONF_MODEL not in dev and dev_id in cloud_devs:
+                            model = cloud_devs[dev_id].get(CONF_PRODUCT_NAME)
+                            new_data[CONF_DEVICES][dev_id][CONF_MODEL] = model
 
-                return self._update_entry(new_data, new_title=username)
+                    return self._update_entry(new_data, new_title=username)
 
-            errors["base"] = res["reason"]
-            placeholders = {"msg": res["msg"]}
+                errors["base"] = res["reason"]
+                placeholders = {"msg": res["msg"]}
 
         defaults = self.config_entry.data.copy()
+        # A field that was emptied is not sent: the stored value must not return.
+        defaults.update(dict.fromkeys(errors, ""))
         defaults.update(user_input or {})
         defaults[CONF_NO_CLOUD] = False
 
@@ -1955,6 +1962,8 @@ def onboarding_failure_code(error: Exception) -> str:
     """Classify a failed child without exposing an exception's payload."""
     if isinstance(error, TimeoutError):
         return "timeout"
+    if isinstance(error, CannotConnect) and isinstance(error.__cause__, TimeoutError):
+        return "timeout"
     if isinstance(error, GatewayNotProven) and isinstance(
         error.__cause__, TimeoutError
     ):
@@ -2563,6 +2572,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
     proven = False  # The gateway of this sub-device took the key.
     typed_dps = False  # The user named DPs of a sub-device and its gateway is fine.
     timed_out = None  # A sub-device (or its gateway) did not answer in time.
+    reached = False  # The address accepted a connection, on any version.
 
     cid = data.get(CONF_NODE_ID, None)
     localtuya_devices = entry_runtime.devices
@@ -2600,6 +2610,7 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                             float(version),
                             data[CONF_ENABLE_DEBUG],
                         )
+                        reached = True
                         logger.info(f"Connected attempt to detect the device DPS")
                         detected_dps = await interface.detect_available_dps(cid=cid)
 
@@ -2623,6 +2634,10 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                     if not (cid and isinstance(ex, TimeoutError)):
                         logger.error(f"Connection failed! {ex}")
                         error = ex
+                        if isinstance(ex, OSError) and not reached:
+                            # Once reached, it may be the key or a silent device.
+                            error = CannotConnect()
+                            error.__cause__ = ex
                         break
                     if interface is None:
                         logger.error("The gateway did not accept a connection")
@@ -3184,6 +3199,15 @@ def remove_from_registries(
     for device in dr.async_entries_for_config_entry(dev_reg, entry_id):
         if any(d == DOMAIN and i in identifiers for d, i in device.identifiers):
             dev_reg.async_update_device(device.id, remove_config_entry_id=entry_id)
+
+
+def empty_cloud_fields(user_input) -> dict[str, str]:
+    """Form errors for the credentials that a cloud connection cannot do without."""
+    return {
+        field: "cloud_field_required"
+        for field in (CONF_CLIENT_ID, CONF_CLIENT_SECRET, CONF_USER_ID)
+        if not (user_input.get(field) or "").strip()
+    }
 
 
 async def attempt_cloud_connection(user_input):

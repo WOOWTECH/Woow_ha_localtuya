@@ -6,6 +6,7 @@
             "relay_already_configured": "woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
         },
         "error": {
+            "cloud_field_required": "Fill in this field. To go without the cloud, tick the box that disables the cloud API.",
             "authentication_failed": "Failed to authenticate.\n{msg}",
             "cannot_connect": "Cannot connect to device. Confirm the IP Address is correct then try again.",
             "device_list_failed": "Failed to retrieve device list.\n{msg}",
@@ -101,6 +102,7 @@
             "no_entities": "Cannot remove all entities from a device.\nIf you want to delete a device: Browse to `Devices & services` menu, search for your device in `Devices` tab, click the 3 dots in the `Device info` frame, and press the `Delete` button."
         },
         "error": {
+            "cloud_field_required": "Fill in this field. To go without the cloud, tick the box that disables the cloud API.",
             "authentication_failed": "Failed to authenticate.\n{msg}",
             "cannot_connect": "Cannot connect to device. Confirm the IP Address is correct then try again.",
             "device_list_failed": "Failed to retrieve device list.\n{msg}",

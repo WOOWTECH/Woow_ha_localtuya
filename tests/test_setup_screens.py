@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 from homeassistant.helpers.data_entry_flow import FlowManagerResourceView
+from homeassistant.helpers.translation import async_get_translations
 
 from custom_components.localtuya import config_flow
 from custom_components.localtuya.const import DEFAULT_RELAY_URL
+from custom_components.localtuya.core.cloud_api import TuyaCloudApi
 from custom_components.localtuya.core.relay_api import RelayError
 
 from .real_ha import (
@@ -71,7 +73,12 @@ def filled_in(fields):
 
 
 def is_hidden(field):
-    return field.get("selector", {}).get("text", {}).get("type") == "password"
+    """Shown as dots, and the browser is told not to fill in a saved login."""
+    text = field.get("selector", {}).get("text", {})
+    if text.get("type") != "password":
+        return False
+    assert text.get("autocomplete") == "new-password", field
+    return True
 
 
 def own_cloud(devices=None):
@@ -175,6 +182,77 @@ async def test_the_cloud_secret_is_hidden_and_kept(tmp_path, monkeypatch):
             assert form["errors"] == {"base": "authentication_failed"}, form
             assert is_hidden(as_sent(form)["client_secret"])
             assert filled_in(as_sent(form))["client_secret"] == "CloudSecret"
+
+
+CREDENTIALS = {"client_id": "id", "client_secret": "CloudSecret", "user_id": "uid"}
+
+
+@pytest.mark.parametrize("step", ["legacy_cloud", "configure_cloud"])
+@pytest.mark.parametrize(
+    "left_out, blank",
+    [
+        (["user_id"], None),
+        (["client_id"], None),
+        (["client_secret"], None),
+        (list(CREDENTIALS), None),
+        (["client_id", "user_id"], ""),
+        (["user_id"], " "),
+    ],
+)
+async def test_an_empty_cloud_field_is_pointed_out(
+    tmp_path, monkeypatch, step, left_out, blank
+):
+    asked = []
+
+    async def request(self, *args, **kwargs):
+        asked.append(args)
+
+    monkeypatch.setattr(TuyaCloudApi, "async_make_request", request)
+    # What is stored must not come back in a field the user has emptied.
+    stored = own_cloud() | {name: f"old {name}" for name in CREDENTIALS}
+    async with running(tmp_path, monkeypatch, stored, language="zh-Hant") as (
+        hass,
+        entry,
+        _lan,
+    ):
+        if step == "configure_cloud":
+            manager, section = hass.config_entries.options, "options"
+            form = await options_flow(hass, entry, step)
+        else:
+            manager, section = hass.config_entries.flow, "config"
+            form = await manager.async_init("localtuya", context={"source": "user"})
+            form = await manager.async_configure(
+                form["flow_id"], {"advanced": {"legacy_cloud": True}}
+            )
+        assert form["step_id"] == step
+        typed = CREDENTIALS | {"region": "us", "username": "Mine", "no_cloud": False}
+        for name in left_out:
+            del typed[name]
+            if blank is not None:
+                typed[name] = blank
+        form = await manager.async_configure(form["flow_id"], typed)
+        assert form["errors"] == dict.fromkeys(left_out, "cloud_field_required"), form
+        shown = filled_in(as_sent(form))
+        assert {name: shown[name] for name in typed} == typed
+        assert not any(shown.get(name, "").strip() for name in left_out)
+        assert not asked
+
+        texts = await async_get_translations(hass, "zh-Hant", section, {"localtuya"})
+        prefix = f"component.localtuya.{section}."
+        box = texts[f"{prefix}step.{step}.data.no_cloud"]
+        words = texts[f"{prefix}error.cloud_field_required"]
+        assert "請填寫" in words and f"「{box}」" in words
+
+        # Ticked, the same empty fields are fine.
+        done = await manager.async_configure(
+            form["flow_id"], shown | {"no_cloud": True}
+        )
+        assert done["type"] == "create_entry", done
+        await settle(hass)
+        saved = entry.data if step == "configure_cloud" else done["data"]
+        assert saved["no_cloud"] is True
+        assert [saved[name] for name in CREDENTIALS] == ["", "", ""]
+        assert not asked
 
 
 # --------------------------------------------------------- which device is picked
