@@ -1423,6 +1423,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         texts = await flow_texts(self.hass)
         dev_id = self.selected_device
         cloud_devs = self.cloud_data.device_list
+        if user_input is not None and not self.editing_device:
+            # What the form says now: an ID or node that was corrected counts.
+            dev_id = user_input[CONF_DEVICE_ID].strip() or dev_id
         stored = self.config_entry.data[CONF_DEVICES].get(dev_id)
         if self.editing_device and not self.use_template and stored is None:
             return self.async_abort(reason="device_removed")
@@ -1438,8 +1441,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         if user_input is not None and not errors:
             try:
                 self.device_data = user_input.copy()
-                self.selected_device: str = dev_id or user_input.get(CONF_DEVICE_ID)
-                self.nodeID: str = self.nodeID or user_input.get(CONF_NODE_ID)
+                self.selected_device: str = dev_id
+                if not self.editing_device:
+                    self.nodeID: str = user_input.get(CONF_NODE_ID)
                 if dev_id is not None:
                     if dev_id in cloud_devs:
                         self.device_data[CONF_MODEL] = cloud_devs[dev_id].get(
