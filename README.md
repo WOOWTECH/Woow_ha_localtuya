@@ -256,4 +256,4 @@ cd tools/tuya-gw-onboard && PYTHONPATH=. python -m pytest -q tests
 
 本套件以 GPL-3.0 授權發佈，與上游相同。原始程式碼的著作權屬於各原作者（見 git 歷史），特別感謝 rospogrigio、xZetsubou 以及所有 LocalTuya 貢獻者。本倉庫的修改依 GPLv3 第 5 條標示於 [CHANGELOG_WOOW.md](CHANGELOG_WOOW.md) 與 git 歷史中。
 
-上游的完整使用文件：<https://xzetsubou.github.io/hass-localtuya/>（本倉庫的 `documentation/` 資料夾是其原始檔）。
+上游的完整使用文件：<https://xzetsubou.github.io/hass-localtuya/>（本倉庫的 `documentation/` 資料夾源自它，已依本套件修改）。

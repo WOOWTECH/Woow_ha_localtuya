@@ -250,7 +250,10 @@ def get_dp_values(
 
     # The cloud calls a number "Integer" where it can be set and "value" where it
     # can only be read, as for a sensor. Use it if nothing has to be guessed.
-    if dp_type == "Value" and {"min", "max", "scale", "step"} <= dp_values.keys():
+    if dp_type == "Value" and all(
+        type(dp_values.get(key)) in (int, float)
+        for key in ("min", "max", "scale", "step")
+    ):
         if not is_other_unit(dp_values.get("unit"), unit):
             dp_type = DPType.INTEGER
 

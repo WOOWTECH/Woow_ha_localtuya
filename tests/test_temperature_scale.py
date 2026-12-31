@@ -114,6 +114,15 @@ def test_an_incomplete_value_keeps_the_definitions_own_factor(left_out):
     assert sensor["scaling"] == 0.01
 
 
+@pytest.mark.parametrize("scale", [None, "", "1", [1]])
+def test_a_scale_that_is_no_number_keeps_the_definitions_own_factor(scale):
+    dps_data = spec("3", "temp_current", 1, "value")
+    values = json.loads(dps_data["3"]["values"]) | {"scale": scale}
+    dps_data["3"]["values"] = json.dumps(values)
+    (sensor,) = sensors_for("wsdcg", "temp_current", dps_data=dps_data)
+    assert sensor["scaling"] == 0.01
+
+
 @pytest.mark.parametrize("category", ["sj", "wnykq"])
 def test_fahrenheit_is_not_called_celsius(category):
     codes = ("temp_current", "temp_current_f")
