@@ -3,6 +3,7 @@
 Real Home Assistant flows (real_ha); the LAN and both clouds are stand-ins.
 """
 
+import asyncio
 import copy
 import logging
 
@@ -16,6 +17,8 @@ from custom_components.localtuya.core import helpers
 from custom_components.localtuya.core.cloud_api import TuyaCloudApi
 
 from .real_ha import (
+    _CREATE_TASK,
+    _RUNNING_LOOP,
     C1,
     C2,
     C3,
@@ -365,6 +368,9 @@ async def test_a_web_page_from_the_cloud_logs_no_credentials(
     monkeypatch, caplog, page_for
 ):
     """The real request and the real ContentTypeError, which holds all headers."""
+    # The shared test harness replaces these once a test calls init().
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    monkeypatch.setattr(asyncio, "get_running_loop", _RUNNING_LOOP)
     sent = {}
 
     async def answer(request):

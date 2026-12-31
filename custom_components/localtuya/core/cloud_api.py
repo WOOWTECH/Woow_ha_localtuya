@@ -111,6 +111,8 @@ class TuyaCloudApi:
 
         self.device_list = {}
         self.cached_device_list = {}
+        # Answers held for a device until all its queries are answered.
+        self._partial_answers: dict[str, dict] = {}
 
         self._last_devices_update = int(time.time())
 
@@ -178,7 +180,16 @@ class TuyaCloudApi:
                     ) as resp:
                         return await resp.json()
             except (aiohttp.ClientConnectionError, TimeoutError) as ex:
-                self._logger.debug(f"Failed to send request to tuya cloud: {ex}")
+                # The text of these errors can hold the URL, and that the user id.
+                self._logger.debug(
+                    "Failed to send request to tuya cloud: %s", type(ex).__name__
+                )
+                return False
+            except (aiohttp.ClientError, ValueError) as ex:  # e.g. a web page, not JSON
+                # Its text can hold the whole request: client id, token, signature.
+                self._logger.debug(
+                    "No usable answer from the cloud: %s", type(ex).__name__
+                )
                 return False
 
     async def async_get_access_token(self) -> str | None:
@@ -297,16 +308,22 @@ class TuyaCloudApi:
             return dps_data
 
         device_data = {}
-        get_data = [
-            self.async_get_device_specifications(device_id),
-            self.async_get_device_query_properties(device_id),
-            self.async_get_device_query_things_data_model(device_id),
-        ]
+        queries = (
+            self.async_get_device_specifications,
+            self.async_get_device_query_properties,
+            self.async_get_device_query_things_data_model,
+        )
+        # Only what was not answered earlier is asked.
+        answers = dict(self._partial_answers.get(device_id, {}))
+        missing = [query for query in queries if query.__name__ not in answers]
         try:
-            specs, query_props, query_model = await asyncio.gather(*get_data)
+            results = await asyncio.gather(*(query(device_id) for query in missing))
         except (Exception,) as ex:
             self._logger.debug(f"Failed to get DPS functions for {device_id} - {ex}")
             return device_data
+
+        answers.update(zip((query.__name__ for query in missing), results))
+        specs, query_props, query_model = (answers[q.__name__] for q in queries)
 
         if query_props[1] == "ok":
             device_data = {str(p["dp_id"]): p for p in query_props[0].get("properties")}
@@ -340,7 +357,14 @@ class TuyaCloudApi:
 
         if device_data:
             self.device_list[device_id]["dps_data"] = device_data
-            self.cached_device_list.update({device_id: self.device_list[device_id]})
+            # "No permissions" is final; any other failure is asked again next time.
+            if all(a[1] == "ok" or "28841002" in str(a[1]) for a in answers.values()):
+                self._partial_answers.pop(device_id, None)
+                self.cached_device_list.update({device_id: self.device_list[device_id]})
+            else:
+                self._partial_answers[device_id] = {
+                    name: a for name, a in answers.items() if a[1] == "ok"
+                }
 
         return device_data
 

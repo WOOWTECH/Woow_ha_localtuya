@@ -92,18 +92,27 @@ async def async_setup_entry(
             dps_config_fields = list(get_dps_for_platform(flow_schema))
 
             for entity_config in entities_to_setup:
-                # Add DPS used by this platform to the request list
-                for dp_conf in dps_config_fields:
-                    if dp_conf in entity_config:
-                        device.dps_to_request[entity_config[dp_conf]] = None
+                try:
+                    # Add DPS used by this platform to the request list
+                    for dp_conf in dps_config_fields:
+                        if dp_conf in entity_config:
+                            device.dps_to_request[entity_config[dp_conf]] = None
 
-                entity = entity_class(
-                    device,
-                    dev_entry,
-                    entity_config[CONF_ID],
-                    # we need add_entites_callback in-case we want to add sub-entites, such as electric sensor "phase_a"
-                    add_entites_callback=async_add_entities,
-                )
+                    entity = entity_class(
+                        device,
+                        dev_entry,
+                        entity_config[CONF_ID],
+                        # we need add_entites_callback in-case we want to add sub-entites, such as electric sensor "phase_a"
+                        add_entites_callback=async_add_entities,
+                    )
+                except Exception as ex:  # its settings; the others must still load
+                    device.exception(
+                        "Skipped the %s of DP %s, its settings cannot be used: %s",
+                        domain,
+                        entity_config.get(CONF_ID),
+                        type(ex).__name__,
+                    )
+                    continue
                 # The device restores its own entities when it connects.
                 device.add_entities([entity])
                 entities.append(entity)
