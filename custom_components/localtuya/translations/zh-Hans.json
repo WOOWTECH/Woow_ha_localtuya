@@ -68,7 +68,7 @@
             },
             "add_device": {
                 "title": "选择要配置的设备",
-                "description": "在Tuya手机应用中配置兼容Tuya的设备后，该设备将自动在本地网络中被发现。如未看到你想要添加的设备，请从下拉菜单中选择`手动添加设备`。",
+                "description": "在Tuya手机应用中配置兼容Tuya的设备后，该设备将自动在本地网络中被发现。如未看到你想要添加的设备，请从下拉菜单中选择`{add_manually}`。",
                 "data": {
                     "selected_device": "已发现的设备",
                     "mass_configure": "自动配置所有已识别设备"

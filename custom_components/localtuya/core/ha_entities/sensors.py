@@ -1133,6 +1133,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             name="External temperature",
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
+            custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
         ),
     },
     # Thermostatic Radiator Valve
@@ -1146,6 +1147,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             name="Temperature",
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
+            custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
         ),
         LocalTuyaEntity(
             id=(DPCode.TEMP_CURRENT, DPCode.PRM_CONTENT, DPCode.PRM_TEMPERATURE),

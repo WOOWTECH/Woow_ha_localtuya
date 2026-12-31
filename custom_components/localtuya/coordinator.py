@@ -274,6 +274,51 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         ):
             self._start_key_check(interface)
 
+        await self._ask_refused_subdevices_plainly(interface)
+
+    async def _ask_refused_subdevices_plainly(self, interface):
+        """Last resort for a 3.3 hub that gave no sub-device's state by DP id.
+
+        No query starts while a sub-device is still connecting, so none is held up
+        and what the others got by DP id is known. One query at a time, once per
+        sub-device, only those the hub refused (see TuyaProtocol.may_ask_plainly).
+        If one stays unanswered, the connection drops meanwhile, or nobody has a
+        state, the hub is not asked this way again until the entry is reloaded.
+        """
+        caps = self._hub_caps
+        if caps.get("plain_query") is False:
+            return
+        found = False
+        for cid, subdevice in list(self.sub_devices.items()):
+            # async_connect() does not wait for a sub-device with a sleep time.
+            while connecting := [
+                task
+                for kid in self.sub_devices.values()
+                if (task := kid._task_connect) and not task.done()
+            ]:
+                await asyncio.wait(connecting)
+            if self._interface is not interface or self.is_closing:
+                return
+            if (
+                subdevice._interface is not interface
+                or subdevice.is_write_only
+                or getattr(interface, "may_ask_plainly", lambda _: None)(cid)
+                is not True
+            ):
+                continue
+            caps["plain_query"] = False  # stays, unless this is answered
+            try:
+                status = await interface.plain_status(cid)
+            except Exception as ex:  # pylint: disable=broad-except
+                self.debug(f"No answer to a plain sub-device query: {ex}")
+                return
+            if status:
+                found = True
+                if subdevice._interface is interface and not subdevice.is_closing:
+                    subdevice.status_updated(status)
+            if found:
+                caps.pop("plain_query")
+
     def _start_key_check(self, interface):
         """Relay mode: ask for the gateway's key while the stored one is in doubt."""
         if not relay_support.is_relay_entry(self._entry.data) or self.is_closing:
@@ -517,7 +562,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         # If not connected try to handle the errors.
         if not self.connected and not self.is_closing:
             if getattr(own_interface, "handshake_failed", False) is True:
-                self._note_handshake_failure()
+                self._note_handshake_failure(own_interface)
             if update_localkey:
                 # Check if the cloud device info has changed!
                 await self._update_local_key()
@@ -531,7 +576,7 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         cloud = self._hass_entry.cloud_data
         return getattr(cloud, "queries_by_dp_id", False) is True
 
-    def _note_handshake_failure(self):
+    def _note_handshake_failure(self, interface):
         """Relay mode: a 3.4/3.5 handshake that keeps failing may mean a new key.
 
         The question runs as its own task: a device that hangs up during the
@@ -544,7 +589,9 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         if self._handshake_failures < HANDSHAKE_FAILURES_BEFORE_REFRESH:
             return
         if self._task_key_refresh is None or self._task_key_refresh.done():
-            self._task_key_refresh = asyncio.create_task(self._update_local_key())
+            self._task_key_refresh = asyncio.create_task(
+                self._update_local_key(interface)
+            )
 
     async def abort_connect(self):
         """Abort the connect process to the interface[device]"""
@@ -736,7 +783,19 @@ class TuyaDevice(TuyaListener, ContextualLogger):
             and getattr(gateway._interface, "key_proven", False) is True
         )
 
-    async def _update_local_key_relay(self):
+    def _gateway_uses_another_key(self, interface=None) -> bool:
+        """Whether the gateway itself showed that this local key is not its own.
+
+        `interface` is the connection that just failed; else the open one.
+        """
+        if interface is None:
+            gateway = self.gateway if self.is_subdevice else self
+            if gateway is None or gateway.local_key != self.local_key:
+                return False
+            interface = gateway._interface
+        return getattr(interface, "other_key_seen", False) is True
+
+    async def _update_local_key_relay(self, interface=None):
         """Ask the key broker for this device's gateway key and store a changed one.
 
         A re-paired gateway gets a new local key; its children are still
@@ -762,7 +821,12 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self.info("Trying to update local-key...")
         was_working = self._connected_since_key_refresh
         self._connected_since_key_refresh = False
-        new_key = await refresher.refresh(gw_id, self.local_key, was_working)
+        new_key = await refresher.refresh(
+            gw_id,
+            self.local_key,
+            was_working,
+            other_key_seen=self._gateway_uses_another_key(interface),
+        )
         if not new_key or new_key == self.local_key:
             return
 
@@ -786,10 +850,10 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self.hass.config_entries.async_update_entry(self._entry, data=new_data)
         self.info("Local-key has been updated")
 
-    async def _update_local_key(self):
+    async def _update_local_key(self, interface=None):
         """Retrieve updated local_key from Cloud API and update the config_entry."""
         if relay_support.is_relay_entry(self._entry.data):
-            return await self._update_local_key_relay()
+            return await self._update_local_key_relay(interface)
         if self._entry.data.get(CONF_NO_CLOUD, True):
             return self.info("Ensure that localkey hasn't changed and it's correct")
 

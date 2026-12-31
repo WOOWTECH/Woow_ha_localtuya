@@ -68,7 +68,7 @@
             },
             "gateway_added": {
                 "title": "Gateway added",
-                "description": "{gateway}: {added} sub-devices added, {skipped} already configured, {failed} failed.{details}\n\nAdd another gateway?",
+                "description": "{gateway}: {added} sub-devices added, {skipped} already configured, {failed} failed.{details}\n\nNothing is saved yet: choose Finish to save. If you close this window before that, nothing is kept.\n\nAdd another gateway?",
                 "menu_options": {
                     "gateway": "Add another gateway",
                     "finish": "Finish"

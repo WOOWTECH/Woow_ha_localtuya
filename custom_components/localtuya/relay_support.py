@@ -398,6 +398,8 @@ class RelayKeyRefresher:
         # An early question is scheduled, and how many in a row changed nothing.
         self._early_due: set[str] = set()
         self._early_unchanged: dict[str, int] = {}
+        # The keys for which the gateway's own answer already ended a wait.
+        self._disproved: dict[str, set[str]] = {}
 
     def current_key(self, gateway_id: str) -> str | None:
         """The key the last refresh/onboarding returned, if any."""
@@ -428,20 +430,51 @@ class RelayKeyRefresher:
             self._quiet_until[gateway_id] = at
             self._early_due.add(gateway_id)
 
+    def _end_quiet_for_another_key(self, gateway_id: str, key: str) -> bool:
+        """End the longer wait: the gateway answered with a key that is not `key`.
+
+        An unstable connection cannot cause this. Another Tuya device that got the
+        gateway's IP address can, so it counts once for each key until the entry is
+        reloaded: at most one question more than without it while the service
+        answers, a few more if that fails as well (its shorter waits then apply).
+        It is not used up when it could not bring the question forward, because
+        the minimum gap (_not_before) ends later than the longer wait.
+        """
+        now = time.monotonic()
+        used = self._disproved.setdefault(gateway_id, set())
+        if key in used or self._quiet_until.get(gateway_id, 0) <= max(
+            now, self._not_before.get(gateway_id, 0)
+        ):
+            return False
+        used.add(key)
+        self._quiet_until.pop(gateway_id)
+        # The next early question of a device that had been working counts from here.
+        self._ended_early_at[gateway_id] = now
+        self._early_due.add(gateway_id)
+        return True
+
     async def refresh(
         self,
         gateway_id: str,
         key_in_use: str | None = None,
         was_working: bool = False,
+        other_key_seen: bool = False,
     ) -> str | None:
         """Ask the broker for the gateway's current key; None if unavailable.
 
         `key_in_use` is the key that just failed. `was_working` says the device
         had connected since it last asked, which makes this failure news.
+        `other_key_seen` says the gateway answered with a key that is not
+        `key_in_use` (see TuyaProtocol.other_key_seen).
         """
         lock = self._locks.setdefault(gateway_id, asyncio.Lock())
         async with lock:
-            if was_working:
+            ended = (
+                other_key_seen
+                and key_in_use
+                and self._end_quiet_for_another_key(gateway_id, key_in_use)
+            )
+            if was_working and not ended:
                 self._end_quiet_early(gateway_id)
             if self.api.successes > self._failed_at.get(gateway_id, float("inf")):
                 # It answers again: do not sit out a wait that grew while it did
@@ -514,11 +547,12 @@ class RelayKeyRefresher:
                     gateway_id[:6],
                     type(ex).__name__,
                 )
-            self._not_before[gateway_id] = time.monotonic() + wait
+            now = time.monotonic()  # one reading: the two waits are compared
+            self._not_before[gateway_id] = now + wait
             if unchanged:
                 times = self._unchanged.get(gateway_id, 0) + 1
                 self._unchanged[gateway_id] = times
-                self._quiet_until[gateway_id] = time.monotonic() + self._doubled(
+                self._quiet_until[gateway_id] = now + self._doubled(
                     times, UNCHANGED_BACKOFF_MAX
                 )
             return self.current_key(gateway_id)

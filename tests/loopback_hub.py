@@ -6,7 +6,8 @@ names its DPs (CONTROL_NEW, every value null).
 
 3.4 / 3.5: the device side of the session key negotiation, then heartbeats, the
 sub-device online list and status queries. A client holding another key is hung
-up on, or ignored (`refuses="silent"`).
+up on, ignored (`refuses="silent"`), or answered under the hub's own key
+(`refuses="answer"`; whether a real gateway ever does that is not known).
 """
 
 import asyncio
@@ -37,12 +38,16 @@ class LoopbackHub:
         "nothing" (data unvalid even to the query by DP id).
         `mute`: node ids whose queries are never answered (switched off).
         `plain_child_queries`: a 3.3 hub that does answer a child's DP_QUERY.
+        `on_plain`: "ignore" or "hang_up" on a child's DP_QUERY.
+        `slow`: {node id: seconds} before a child's queries by DP id are answered.
         """
         self.key = key
         self.version = version
         self.children = children if children is not None else {"a4c101": {"1": True}}
         self.reply = behaviour.get("reply", "status")
         self.plain_child_queries = behaviour.get("plain_child_queries", False)
+        self.on_plain = behaviour.get("on_plain")
+        self.slow = behaviour.get("slow", {})
         self.refuses = behaviour.get("refuses", "close")
         self.refuse_next = behaviour.get("refuse_next", 0)
         self.mute = behaviour.get("mute", ())
@@ -113,6 +118,10 @@ class LoopbackHub:
             cid = request.get("cid")
             if cid in self.mute:
                 continue
+            if cmd == DP_QUERY and cid and self.on_plain:
+                if self.on_plain == "hang_up":
+                    return
+                continue
             if cmd == HEART_BEAT:
                 writer.write(self._frame_33(seqno, cmd))
             elif cmd == CONTROL:
@@ -127,8 +136,17 @@ class LoopbackHub:
             elif cmd in (DP_QUERY, SUBDEVICES):
                 writer.write(self._frame_33(seqno, cmd, self._encrypt(UNVALID)))
             elif cmd == CONTROL_NEW:
-                self._answer_by_dp_id(writer, seqno, request)
+                asyncio.get_running_loop().call_later(
+                    self.slow.get(cid, 0), self._answer_by_dp_id, writer, seqno, request
+                )
             await writer.drain()
+
+    def report(self, cid, dps, cmd=STATUS, seqno=0):
+        """A 3.3 hub passes on what a sub-device says (or answers late)."""
+        self.children[cid].update(dps)
+        body = self._encrypt(json.dumps({"dps": dps, "cid": cid}).encode())
+        for writer in self._writers:
+            writer.write(self._frame_33(seqno, cmd, b"3.3" + bytes(12) + body))
 
     def _answer_by_dp_id(self, writer, seqno, request):
         cid = request.get("cid")
@@ -213,6 +231,10 @@ class LoopbackHub:
                 self.refused += 1
                 if self.refuses == "close":
                     return
+                if self.refuses == "answer":
+                    proof = hmac.new(key, bytes(16), sha256).digest()
+                    writer.write(self._frame_34(key, 1, NEG_RESP, remote_nonce + proof))
+                    await writer.drain()
                 continue
             seqno, cmd, payload = frame
             if cmd == NEG_START:
