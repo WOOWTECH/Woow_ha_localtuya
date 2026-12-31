@@ -414,12 +414,25 @@ async def temperature_unit_labels(hass: HomeAssistant) -> dict[str, str]:
 
 
 def failure_lines(fails: dict, texts: dict | None = None) -> list[str]:
-    """One line per sub-device that could not be added, with its reason."""
-    return [
-        f"{f['name']}: "
-        f"{(texts or {}).get('reason_' + f.get('reason_code', ''), f['reason'])}"
-        for f in fails.values()
-    ]
+    """One line per sub-device that could not be added, with its reason.
+
+    Devices of the same name also get their node, as the added ones do, or the
+    end of their ID when they have none.
+    """
+    texts = texts or {}
+    # Spaces do not count: code_block() shows them all as one.
+    names = {dev_id: " ".join(str(f["name"]).split()) for dev_id, f in fails.items()}
+    count = Counter(names.values())
+    lines = []
+    for dev_id, f in fails.items():
+        name = names[dev_id]
+        if count[name] > 1:
+            node = f.get(CONF_NODE_ID)
+            mark = f"{texts.get('node', 'node')} {node}" if node else dev_id[-6:]
+            name = f"{name} ({mark})"
+        reason = texts.get("reason_" + f.get("reason_code", ""), f["reason"])
+        lines.append(f"{name}: {reason}")
+    return lines
 
 
 def code_block(lines: list[str]) -> str:
@@ -444,6 +457,9 @@ PROGRESS_MIN_SECONDS = 2
 # most this long) for one that started listening late, and announce it again.
 ANNOUNCE_POLL_SECONDS = 0.25
 ANNOUNCE_MAX_SECONDS = 600
+
+# In hass.data: one lock per gateway address, for the setup flows.
+DATA_SETUP_LOCKS = f"{DOMAIN}_setup_locks"
 
 
 class RelayGatewayMixin:
@@ -634,6 +650,16 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
     def _relay_base_url(self) -> str:
         return self._relay_url
 
+    async def _async_onboard_relay_gateway(self, record: dict, live_devices: dict):
+        """Wait for another setup that is still talking to this gateway.
+
+        A page that was reloaded leaves its flow at work, and a gateway accepts
+        only one to three local clients.
+        """
+        locks = self.hass.data.setdefault(DATA_SETUP_LOCKS, {})
+        async with locks.setdefault(record[CONF_HOST], asyncio.Lock()):
+            await super()._async_onboard_relay_gateway(record, live_devices)
+
     async def async_step_user(self, user_input=None):
         """Start with the gateway inputs, regardless of HA's deprecated advanced flag."""
         return await self.async_step_gateway(user_input)
@@ -702,7 +728,11 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
         if not self._relay_data[CONF_GATEWAYS]:
             if self._relay_entry_exists():
                 return self.async_abort(reason="relay_already_configured")
-            await self.async_set_unique_id(RELAY_UNIQUE_ID)
+            # A reloaded or closed page leaves its flow behind until Home Assistant
+            # restarts, so another flow in progress must not stop this one. The
+            # first to finish creates the entry and Home Assistant ends the others
+            # with this unique id; async_step_finish covers a step on its way.
+            await self.async_set_unique_id(RELAY_UNIQUE_ID, raise_on_progress=False)
             self._abort_if_unique_id_configured()
         return await self._relay_gateway_step("gateway", "gateway_result", user_input)
 
@@ -754,6 +784,9 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
 
     async def async_step_finish(self, user_input=None):
         """Create the entry with every gateway entered so far."""
+        # Home Assistant would replace an entry that has the same unique id.
+        if self._relay_entry_exists():
+            return self.async_abort(reason="relay_already_configured")
         data = {
             CONF_CLOUD_MODE: CLOUD_MODE_RELAY,
             CONF_RELAY_URL: self._relay_url,
@@ -797,8 +830,9 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
 
     async def _create_entry(self, user_input):
         """Register new entry."""
-        # if self._async_current_entries():
-        #     return self.async_abort(reason="already_configured")
+        # Set up in another window since this form was opened.
+        if self._relay_entry_exists():
+            return self.async_abort(reason="relay_already_configured")
 
         await self.async_set_unique_id(user_input.get(CONF_USER_ID))
         self._abort_if_unique_id_configured()
@@ -2112,6 +2146,7 @@ async def setup_localtuya_devices(
             reason_code = "empty_dps_offline"
         fails[dev_id] = {
             "name": cloud_device.get(CONF_NAME, dev_id),
+            CONF_NODE_ID: cloud_device.get(CONF_NODE_ID),
             "reason": ONBOARDING_FAILURES[reason_code],
             "reason_code": reason_code,
             "category": cloud_device.get("category"),
@@ -2741,7 +2776,12 @@ class GatewaySession:
                         ex,
                     )
                     continue
-                if not await verify_gateway_protocol(iface, ver):
+                try:
+                    speaks = await verify_gateway_protocol(iface, ver)
+                except asyncio.CancelledError:  # the dialog was closed
+                    await iface.close()
+                    raise
+                if not speaks:
                     await iface.close()
                     _LOGGER.info(
                         "Gateway %s: does not speak protocol %s", self.host, ver
@@ -2917,6 +2957,8 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
                     # Which of the two is decided further down.
                     logger.info(f"No answer on protocol version {version}: {ex}")
                     timed_out = ex
+                except asyncio.CancelledError:  # the dialog was closed
+                    raise
                 except:
                     continue
                 finally:

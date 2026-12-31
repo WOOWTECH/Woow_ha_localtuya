@@ -3,6 +3,7 @@
         "abort": {
             "already_configured": "This account has already been configured.",
             "device_updated": "Device configuration has been updated.",
+            "already_in_progress": "This account is already being set up, probably in another window. Close this window, wait a moment, then check whether it is in the list of integrations.",
             "relay_already_configured": "woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
         },
         "error": {

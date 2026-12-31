@@ -3,6 +3,7 @@
         "abort": {
             "already_configured": "This Account ID has already been configured.",
             "unsupported_device_type": "Unsupported device type!",
+            "already_in_progress": "This account is already being set up, probably in another window. Close this window, wait a moment, then check whether it is in the list of integrations.",
             "relay_already_configured": "woowtech home is already set up. To add another gateway, open this integration, choose Configure, then Add or update a gateway."
         },
         "error": {

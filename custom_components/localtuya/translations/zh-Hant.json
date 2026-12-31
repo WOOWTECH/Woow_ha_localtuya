@@ -3,6 +3,7 @@
     "config": {
         "abort": {
             "already_configured": "此帳號已經設定過了。",
+            "already_in_progress": "這個帳號正在設定中，可能是在另一個視窗。請關閉這個視窗，稍等一下，再看整合清單裡是否已經有了。",
             "relay_already_configured": "woowtech home 已經設定過了。要新增網關，請開啟此整合，選「設定」，再選「新增或更新網關」。",
             "device_updated": "設備設定已更新。"
         },
