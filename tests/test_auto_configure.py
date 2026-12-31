@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from . import *
 from custom_components.localtuya.core.ha_entities import (
     gen_localtuya_entities,
@@ -259,3 +263,31 @@ def test_a_read_only_number_follows_the_cloud():
     assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.1
     entry["values"] = '{"type":"value","unit":"℃"}'
     assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.01
+
+
+@pytest.mark.parametrize(
+    "code, unit, scale, expected",
+    [
+        ("cur_current", "mA", 0, 1),
+        ("cur_current", "A", 3, 1),  # 1234 is 1.234 A, and the entity shows mA
+        ("cur_power", "W", 1, 0.1),
+        ("cur_power", "kW", 3, 0.1),  # the definition's own factor
+        ("add_ele", "kW·h", 2, 0.01),
+        ("add_ele", "", 3, 0.001),
+        ("add_ele", "Wh", 0, 0.001),
+    ],
+)
+def test_a_scale_for_another_unit_is_not_used(code, unit, scale, expected):
+    """1234 A or kWh instead of mA or Wh is worse than the definition's factor."""
+    values = {"type": "value", "min": 0, "max": 50000, "scale": scale, "step": 1}
+    entry = {
+        "code": code,
+        "type": "value",
+        "values": json.dumps(values | {"unit": unit}),
+    }
+    data = {
+        "friendly_name": "Plug",
+        "dps_strings": [f"18 ( code: {code} , value: 1234 )"],
+        "device_cloud_data": {"dps_data": {"18": entry}},
+    }
+    assert gen_localtuya_entities(data, "cz")[0]["scaling"] == expected

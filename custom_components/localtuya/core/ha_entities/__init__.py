@@ -27,7 +27,13 @@
 import json
 from .base import LocalTuyaEntity, CONF_DPS_STRINGS, CLOUD_VALUE, DPType
 from enum import Enum
-from homeassistant.const import Platform, CONF_FRIENDLY_NAME, CONF_PLATFORM, CONF_ID
+from homeassistant.const import (
+    CONF_FRIENDLY_NAME,
+    CONF_ID,
+    CONF_PLATFORM,
+    CONF_UNIT_OF_MEASUREMENT,
+    Platform,
+)
 
 import logging
 
@@ -139,7 +145,8 @@ def gen_localtuya_entities(localtuya_data: dict, tuya_category: str) -> list[dic
                 for k, v in localtuya_entity_configs.items():
                     if isinstance(v, CLOUD_VALUE):
                         config_dp = entity.get(v.dp_config)
-                        dp_values = get_dp_values(config_dp, dps_data, v) or {}
+                        unit = localtuya_entity_configs.get(CONF_UNIT_OF_MEASUREMENT)
+                        dp_values = get_dp_values(config_dp, dps_data, v, unit) or {}
 
                         # special case for lights
                         # if v.value_key in dp_values and "kelvin" in k:
@@ -185,8 +192,20 @@ def parse_enum(dp_code: Enum) -> str:
     return parsed_dp_code
 
 
-def get_dp_values(dp: str, dps_data: dict, req_info: CLOUD_VALUE = None) -> dict:
-    """Get DP Values"""
+# Units of one quantity: a scale given for one of them is wrong for another.
+UNITS_APART = ({"ma", "a"}, {"mv", "v"}, {"w", "kw"}, {"wh", "kwh"})
+
+
+def is_other_unit(cloud_unit, unit) -> bool:
+    """Whether the cloud's scale leads to another unit than the entity shows."""
+    pair = {str(cloud_unit).lower().replace("·", ""), str(unit).lower()}
+    return len(pair) == 2 and any(pair <= units for units in UNITS_APART)
+
+
+def get_dp_values(
+    dp: str, dps_data: dict, req_info: CLOUD_VALUE = None, unit: str = None
+) -> dict:
+    """Get DP Values. `unit` is the one the entity will show."""
     if not dp or not dps_data:
         return
 
@@ -206,7 +225,8 @@ def get_dp_values(dp: str, dps_data: dict, req_info: CLOUD_VALUE = None) -> dict
     # The cloud calls a number "Integer" where it can be set and "value" where it
     # can only be read, as for a sensor. Use it if nothing has to be guessed.
     if dp_type == "Value" and {"min", "max", "scale", "step"} <= dp_values.keys():
-        dp_type = DPType.INTEGER
+        if not is_other_unit(dp_values.get("unit"), unit):
+            dp_type = DPType.INTEGER
 
     # Integer values: min, max, scale, step
     if dp_values and dp_type == DPType.INTEGER:
