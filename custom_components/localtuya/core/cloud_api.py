@@ -228,6 +228,8 @@ class TuyaCloudApi:
             access_token = req_results["access_token"]
             if not access_token or not isinstance(access_token, str):
                 raise ValueError
+            if not access_token.isascii():  # no request could be signed with it
+                raise ValueError
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
             # Raised, it would make everyone who waits ask again.
             return self._logger.debug("The answer to the token request is unusable")

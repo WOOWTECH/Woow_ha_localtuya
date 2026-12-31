@@ -53,6 +53,7 @@ ODD_TOKENS = [
     ok({"access_token": None, "expire_time": 7200}),
     ok({"access_token": "live-token", "expire_time": None}),
     ok({"access_token": "live-token", "expire_time": float("inf")}),
+    ok({"access_token": "維護中", "expire_time": 7200}),  # cannot be sent back
 ]
 
 # JSON, but not a list of devices.
