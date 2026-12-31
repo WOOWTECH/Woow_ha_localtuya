@@ -623,7 +623,7 @@ BAD_TEMPLATES = {
     "no_id.yaml": "- switch:\n    friendly_name: One\n",
     "no_name.yaml": "- switch:\n    id: 1\n",
     "odd_id.yaml": "- switch:\n    id: one\n    friendly_name: One\n",
-    "odd_type.yaml": "- swich:\n    id: 1\n    friendly_name: One\n",
+    "odd_type.yaml": "- doorbell:\n    id: 1\n    friendly_name: One\n",
     "null.yaml": "- switch:\n",
 }
 
