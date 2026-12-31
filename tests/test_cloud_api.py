@@ -117,3 +117,57 @@ async def test_a_timeout_logs_no_user_id(monkeypatch, caplog):
         assert await api.async_get_devices_list() is None
     assert USER_ID not in caplog.text
     assert "ConnectionTimeoutError" in caplog.text
+
+
+# ------------------------------------------------------ descriptions of a device
+@contextlib.asynccontextmanager
+async def connected(monkeypatch):
+    async with tuya_cloud(monkeypatch) as (answers, asked):
+        api = TuyaCloudApi("us", "my-client-id", "my-client-secret", USER_ID)
+        assert await api.async_connect() == (True, "ok")
+        asked.clear()
+        yield api, answers, asked
+
+
+@pytest.mark.parametrize("missing", [SPECS, PROPERTIES, MODEL])
+@pytest.mark.parametrize("instead", [PAGE, REFUSED])
+async def test_only_what_did_not_answer_is_asked_again(monkeypatch, missing, instead):
+    async with connected(monkeypatch) as (api, answers, asked):
+        whole = await api.async_get_device_functions(C1)
+        assert {"value", "type", "accessMode"} <= set(whole["1"])
+        assert sorted(asked) == sorted([SPECS, PROPERTIES, MODEL])
+
+    async with connected(monkeypatch) as (api, answers, asked):
+        answers[missing] = instead
+        part = await api.async_get_device_functions(C1)
+        assert part and part != whole
+        # Not one call more in the same attempt.
+        assert sorted(asked) == sorted([SPECS, PROPERTIES, MODEL])
+
+        # Still no answer: what is known already stays, also with a new list.
+        asked.clear()
+        assert await api.async_get_devices_list(force_update=True) is None
+        api.device_list[C1] = {"id": C1}
+        assert await api.async_get_device_functions(C1) == part
+        assert asked == [missing]
+
+        answers[missing] = all_answers()[missing]
+        asked.clear()
+        assert await api.async_get_device_functions(C1) == whole
+        assert api.device_list[C1]["dps_data"] == whole
+        assert asked == [missing]
+
+        # Complete now: nothing more is asked.
+        asked.clear()
+        assert await api.async_get_device_functions(C1) == whole
+        assert asked == []
+
+
+async def test_an_expired_subscription_is_an_answer(monkeypatch):
+    async with connected(monkeypatch) as (api, answers, asked):
+        answers[PROPERTIES] = NO_PERMISSION
+        known = await api.async_get_device_functions(C1)
+        assert known and "28841002" in api.device_list[C1]["localtuya_note"]
+        asked.clear()
+        assert await api.async_get_device_functions(C1) == known
+        assert asked == []
