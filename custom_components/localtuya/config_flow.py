@@ -3283,7 +3283,8 @@ async def attempt_cloud_connection(user_input):
     try:
         msg, res = await cloud_api.async_connect()
     except (aiohttp.ClientError, ValueError) as ex:  # e.g. a web page, not JSON
-        _LOGGER.debug("No usable answer from the cloud: %r", ex)
+        # Its text can hold the whole request: client id, token, signature, user id.
+        _LOGGER.debug("No usable answer from the cloud: %s", type(ex).__name__)
         res = None
 
     if res is None:

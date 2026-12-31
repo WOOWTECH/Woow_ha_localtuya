@@ -4,9 +4,11 @@ Real Home Assistant flows (real_ha); the LAN and both clouds are stand-ins.
 """
 
 import copy
+import logging
 
 import aiohttp
 import pytest
+from aiohttp import web
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.localtuya import config_flow
@@ -354,6 +356,54 @@ async def test_an_unreachable_cloud_is_named(tmp_path, monkeypatch, step, answer
         text = texts[f"component.localtuya.{section}.error.cloud_unreachable"]
         assert "連不到雲端" in text
         assert entry.data == before
+
+
+@pytest.mark.parametrize("page_for", ["token", "devices"])
+async def test_a_web_page_from_the_cloud_logs_no_credentials(
+    monkeypatch, caplog, page_for
+):
+    """The real request and the real ContentTypeError, which holds all headers."""
+    sent = {}
+
+    async def answer(request):
+        sent.update(request.headers)
+        if request.path.endswith(page_for):
+            return web.Response(text="<html>", content_type="text/html")
+        token = TOKEN["result"] | {"access_token": "live-token"}
+        return web.json_response(TOKEN | {"result": token})
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", answer)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        port = runner.addresses[0][1]
+        real_init = TuyaCloudApi.__init__
+
+        def init(self, *args):
+            real_init(self, *args)
+            self._base_url = f"http://127.0.0.1:{port}"
+
+        monkeypatch.setattr(TuyaCloudApi, "__init__", init)
+        caplog.set_level(logging.DEBUG)
+        typed = {
+            "region": "us",
+            "client_id": "my-client-id",
+            "client_secret": "my-client-secret",
+            "user_id": "my-long-user-id",
+        }
+        _cloud, res = await config_flow.attempt_cloud_connection(typed)
+    finally:
+        await runner.cleanup()
+    assert res == {"reason": "cloud_unreachable", "msg": ""}
+    assert "No usable answer from the cloud: ContentTypeError" in caplog.text
+    secrets = [typed[name] for name in ("client_id", "client_secret", "user_id")]
+    secrets += [sent["sign"], sent["t"]]
+    if page_for == "devices":
+        assert sent["access_token"] == "live-token"
+        secrets.append("live-token")
+    assert not [secret for secret in secrets if secret in caplog.text]
 
 
 @pytest.mark.parametrize("step", ["legacy_cloud", "configure_cloud"])
