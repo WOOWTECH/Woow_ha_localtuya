@@ -84,6 +84,9 @@ async def test_add_gateway_manual_id_not_in_cloud(monkeypatch):
     res = await _onboard(handler, "192.168.1.50", "bfunknown")
     assert res["errors"]["base"] == "gateway_not_in_cloud"
     assert res["description_placeholders"]["gw_id"] == "bfunknown"
+    # Shown again with what was typed, to be corrected.
+    shown = {str(k): (k.description or {}).get("suggested_value") for k in res["data_schema"].schema}
+    assert shown == {"host": "192.168.1.50", "gwId": "bfunknown"}
 
 
 async def test_add_gateway_success_uses_gateway_version_and_children(monkeypatch):

@@ -806,6 +806,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         self._remove_gateway_id: str | None = None
         self._typed_key: tuple[str, str] | None = None
         self._confirm_callback = None
+        self._gateway_input: dict = {}
 
     def _relay_base_url(self) -> str:
         return relay_support.relay_url_of(self.config_entry.data)
@@ -1043,6 +1044,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     errors["base"] = "gateway_not_discovered"
 
             if not errors:
+                self._gateway_input = user_input
                 self._start_gateway_task(
                     self._async_onboard_gateway(host, gw_id, found)
                 )
@@ -1297,7 +1299,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             errors = {"base": (result or {}).get("error", "unknown")}
             return self.async_show_form(
                 step_id="add_gateway",
-                data_schema=ADD_GATEWAY_SCHEMA,
+                data_schema=schema_suggested_values(
+                    ADD_GATEWAY_SCHEMA, **self._gateway_input
+                ),
                 errors=errors,
                 description_placeholders={
                     "gw_id": (result or {}).get("gw_id", ""),
@@ -1423,6 +1427,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         texts = await flow_texts(self.hass)
         dev_id = self.selected_device
         cloud_devs = self.cloud_data.device_list
+        if user_input is not None and not self.editing_device:
+            # What the form says now: an ID or node that was corrected counts.
+            dev_id = user_input[CONF_DEVICE_ID].strip() or dev_id
         stored = self.config_entry.data[CONF_DEVICES].get(dev_id)
         if self.editing_device and not self.use_template and stored is None:
             return self.async_abort(reason="device_removed")
@@ -1435,11 +1442,18 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 if source and source.get(CONF_LOCAL_KEY)
             }
             user_input, errors = tidy_device_input(user_input, known_keys)
+            if not self.editing_device and any(
+                dev_id in entry.data.get(CONF_DEVICES, {})
+                for entry in self.hass.config_entries.async_entries(DOMAIN)
+            ):
+                # Saving would replace the name and entities it has now.
+                errors[CONF_DEVICE_ID] = "device_already_added"
         if user_input is not None and not errors:
             try:
                 self.device_data = user_input.copy()
-                self.selected_device: str = dev_id or user_input.get(CONF_DEVICE_ID)
-                self.nodeID: str = self.nodeID or user_input.get(CONF_NODE_ID)
+                self.selected_device: str = dev_id
+                if not self.editing_device:
+                    self.nodeID: str = user_input.get(CONF_NODE_ID)
                 if dev_id is not None:
                     if dev_id in cloud_devs:
                         self.device_data[CONF_MODEL] = cloud_devs[dev_id].get(
@@ -1594,6 +1608,11 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 } - set(user_input)
                 defaults = {k: v for k, v in defaults.items() if k not in cleared}
                 defaults |= user_input
+            if defaults.get(CONF_PROTOCOL_VERSION) == "auto":
+                # Stored by earlier versions; this form has no such choice.
+                defaults.pop(CONF_PROTOCOL_VERSION)
+                if version := self._version_at(defaults[CONF_HOST]):
+                    defaults[CONF_PROTOCOL_VERSION] = version
             schema = schema_suggested_values(
                 options_schema(self.entities, platform_names), **defaults
             )
@@ -1646,6 +1665,24 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             data_schema=schema,
             errors=errors,
             description_placeholders=placeholders,
+        )
+
+    def _version_at(self, host: str) -> str | None:
+        """The protocol version in use at this address, as far as it is known."""
+        gateway = self.localtuya_data.devices.get(host)
+        discovery = self.hass.data[DOMAIN].get(DATA_DISCOVERY)
+        found = find_discovered_by_ip(discovery.devices, host) if discovery else None
+        versions = [
+            getattr(getattr(gateway, "_interface", None), "version", None),
+            (found or {}).get(CONF_TUYA_VERSION),
+            *(
+                device.get(CONF_PROTOCOL_VERSION)
+                for device in self.config_entry.data[CONF_DEVICES].values()
+                if device.get(CONF_HOST) == host
+            ),
+        ]
+        return next(
+            (str(v) for v in versions if str(v) in SUPPORTED_PROTOCOL_VERSIONS), None
         )
 
     async def async_step_auto_configure_device(self, user_input=None):
@@ -1761,12 +1798,25 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
     async def async_step_choose_template(self, user_input=None):
         """Handle asking which templates to use"""
+        errors = {}
         if user_input is not None:
-            self.use_template = True
             filename = user_input.get(TEMPLATES)
-            _config = await self.hass.async_add_executor_job(
-                templates.import_config, filename
-            )
+            try:
+                _config = await self.hass.async_add_executor_job(
+                    templates.import_config, filename
+                )
+            except (
+                exceptions.HomeAssistantError,  # not YAML
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+            ) as ex:
+                _LOGGER.warning("Template %s cannot be used: %r", filename, ex)
+                errors[TEMPLATES] = "template_unusable"
+        if user_input is not None and not errors:
+            self.use_template = True
             dev_conf = self.device_data
             dev_conf[CONF_ENTITIES] = _config
             dev_conf[CONF_DPS_STRINGS] = self.dps_strings
@@ -1785,7 +1835,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         )
         return self.async_show_form(
             step_id="choose_template",
-            data_schema=schema,
+            data_schema=schema_suggested_values(schema, **(user_input or {})),
+            errors=errors,
             # hassfest rejects URLs inside translated strings, so the link is
             # passed as a placeholder -- the same pattern the other steps use.
             description_placeholders={"templates_info_url": TEMPLATES_INFO_URL},
@@ -2652,6 +2703,8 @@ async def validate_input(entry_runtime: HassLocalTuyaData, data):
         ):
             interface = existed_interface._interface
             close = False
+            if auto_protocol:
+                conf_protocol = str(interface.version)
         else:
             # If 'auto' will be loop through supported protocols.
             for ver in SUPPORTED_PROTOCOL_VERSIONS:

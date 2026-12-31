@@ -10,7 +10,12 @@ from fnmatch import fnmatch
 from typing import NamedTuple
 
 from homeassistant.util.yaml import load_yaml, dump
-from homeassistant.const import CONF_PLATFORM, CONF_ENTITIES
+from homeassistant.const import (
+    CONF_ENTITIES,
+    CONF_FRIENDLY_NAME,
+    CONF_ID,
+    CONF_PLATFORM,
+)
 
 
 import custom_components.localtuya.templates as templates_dir
@@ -60,6 +65,12 @@ class templates:
                         else value
                     )
                 ent[CONF_PLATFORM] = plat
+                if values[CONF_FRIENDLY_NAME] is None:
+                    ent[CONF_FRIENDLY_NAME] = None  # no name of its own
+            if not str(ent.get(CONF_ID)).isdecimal():
+                raise ValueError("An entity without a data point number as its id")
+            if ent[CONF_PLATFORM] not in PLATFORMS.values():
+                raise ValueError(f"Unknown platform {ent[CONF_PLATFORM]}")
             entities.append(ent)
         if not entities:
             raise ValueError("No entities found the can be used for localtuya")
@@ -80,7 +91,8 @@ class templates:
         fname = (
             config_name + ".yaml" if not config_name.endswith(".yaml") else config_name
         )
-        fname = fname.replace(" ", "_")
+        # A slash in the device's name is no folder.
+        fname = fname.replace(" ", "_").replace("/", "_").replace("\\", "_")
         template_dir = os.path.dirname(templates_dir.__file__)
         template_file = os.path.join(template_dir, fname)
 
@@ -91,7 +103,7 @@ class templates:
 ##       config flows         ##
 ################################
 
-from ..const import CONF_GATEWAY_ID, CONF_LOCAL_KEY, CONF_NODE_ID
+from ..const import CONF_GATEWAY_ID, CONF_LOCAL_KEY, CONF_NODE_ID, PLATFORMS
 
 GATEWAY = NamedTuple("Gateway", [("id", str), ("data", dict)])
 
