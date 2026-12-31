@@ -94,7 +94,7 @@
             },
             "configure_device": {
                 "title": "Configurar conectividade do dispositivo",
-                "description": "Configure os detalhes do dispositivo{for_device} que estiverem vazios (se houver) para permitir que o woowtech home conecte ao dispositivo.",
+                "description": "Configure os detalhes do dispositivo{for_device} que estiverem vazios (se houver) para permitir que o woowtech home conecte ao dispositivo.{wait_note}",
                 "data": {
                     "friendly_name": "Nome do Dispositivo",
                     "host": "Endereço IP",
@@ -130,7 +130,7 @@
             },
             "pick_entity_type": {
                 "title": "Seleção do tipo de entidade",
-                "description": "Escolha o tipo de entidade que deseja adicionar.",
+                "description": "Escolha o tipo de entidade que deseja adicionar.{finish_note}",
                 "data": {
                     "platform_to_add": "Escolher entidade",
                     "no_additional_entities": "Concluir a configuração das entidades",

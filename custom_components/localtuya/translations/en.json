@@ -190,7 +190,7 @@
             },
             "configure_device": {
                 "title": "Configure device connectivity",
-                "description": "Configure any device details{for_device} that are empty (if any) to allow woowtech home to connect to the device.",
+                "description": "Configure any device details{for_device} that are empty (if any) to allow woowtech home to connect to the device.{wait_note}",
                 "data": {
                     "friendly_name": "Device Name",
                     "host": "IP Address",
@@ -235,7 +235,7 @@
             },
             "pick_entity_type": {
                 "title": "Entity type selection",
-                "description": "Choose the type of entity you want to add.",
+                "description": "Choose the type of entity you want to add.{finish_note}",
                 "data": {
                     "platform_to_add": "Choose entity",
                     "no_additional_entities": "Finish configuring entities",
@@ -570,6 +570,12 @@
         },
         "new_key_note": {
             "message": "NOTE: a new local_key has been retrieved using cloud API"
+        },
+        "wait_note": {
+            "message": "Submitting connects to the device to read its data points. If the device does not answer, this can take about a minute, sometimes longer; keep this window open."
+        },
+        "finish_note": {
+            "message": "With the box ticked, submitting saves the device and finishes without adding the type selected here; without the tick, you go on to add an entity of that type."
         },
         "auto_no_cloud": {
             "message": "This feature requires cloud API setup for now"

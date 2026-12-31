@@ -447,6 +447,12 @@
         "new_key_note": {
             "message": "NOTE: a new local_key has been retrieved using cloud API"
         },
+        "wait_note": {
+            "message": "Submitting connects to the device to read its data points. If the device does not answer, this can take about a minute, sometimes longer; keep this window open."
+        },
+        "finish_note": {
+            "message": "With the box ticked, submitting saves the device and finishes without adding the type selected here; without the tick, you go on to add an entity of that type."
+        },
         "auto_no_cloud": {
             "message": "This feature requires cloud API setup for now"
         },
