@@ -146,13 +146,14 @@ async def running(tmp_path, monkeypatch, data, *, language="en", answer=None):
     """
     monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
     monkeypatch.setattr(asyncio, "get_running_loop", _RUNNING_LOOP)
-    lan = SimpleNamespace(state={}, sessions=[])
+    lan = SimpleNamespace(state={}, sessions=[], asked=[])
     for config in data["devices"].values():
         # A gateway that is a device of its own has no node id.
         lan.state[config.get("node_id")] = {"1": False}
 
     async def connect(host, dev_id, key, version, debug, listener=None):
         lan.sessions.append(Interface(lan.state, listener))
+        lan.asked.append((host, version))
         return lan.sessions[-1]
 
     async def post(self, path, gateway):

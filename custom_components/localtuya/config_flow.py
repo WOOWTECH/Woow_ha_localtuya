@@ -64,7 +64,7 @@ from homeassistant.const import (
 )
 
 from . import relay_support
-from .coordinator import HassLocalTuyaData
+from .coordinator import HassLocalTuyaData, known_protocol_version
 from .core import pytuya
 from .core.pytuya import TIMEOUT_CONNECT
 from .core.cloud_api import TUYA_ENDPOINTS, TuyaCloudApi
@@ -968,7 +968,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         entries = self.hass.config_entries.async_entries(DOMAIN)
         configured_Devices = []
         for entry in entries:
-            for devID in entry.data[CONF_DEVICES].keys():
+            for devID in entry.data.get(CONF_DEVICES, {}):
                 configured_Devices.append(devID)
 
         for dev_id, dev in allDevices.items():
@@ -1306,6 +1306,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 description_placeholders={
                     "gw_id": (result or {}).get("gw_id", ""),
                     "ex": (result or {}).get("ex", ""),
+                    "msg": (result or {}).get("msg", ""),
                 },
             )
 
@@ -1675,20 +1676,10 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
     def _version_at(self, host: str) -> str | None:
         """The protocol version in use at this address, as far as it is known."""
         gateway = self.localtuya_data.devices.get(host)
-        discovery = self.hass.data[DOMAIN].get(DATA_DISCOVERY)
-        found = find_discovered_by_ip(discovery.devices, host) if discovery else None
-        versions = [
-            getattr(getattr(gateway, "_interface", None), "version", None),
-            (found or {}).get(CONF_TUYA_VERSION),
-            *(
-                device.get(CONF_PROTOCOL_VERSION)
-                for device in self.config_entry.data[CONF_DEVICES].values()
-                if device.get(CONF_HOST) == host
-            ),
-        ]
-        return next(
-            (str(v) for v in versions if str(v) in SUPPORTED_PROTOCOL_VERSIONS), None
-        )
+        version = str(getattr(getattr(gateway, "_interface", None), "version", None))
+        if version in SUPPORTED_PROTOCOL_VERSIONS:
+            return version
+        return known_protocol_version(self.hass, self.config_entry, host)
 
     async def async_step_auto_configure_device(self, user_input=None):
         """Handle asking which templates to use"""
@@ -2091,7 +2082,7 @@ async def setup_localtuya_devices(
     entries = hass.config_entries.async_entries(DOMAIN)
     configured_Devices = []
     for entry in entries:
-        for devID in entry.data[CONF_DEVICES].keys():
+        for devID in entry.data.get(CONF_DEVICES, {}):
             configured_Devices.append(devID)
 
     for dev_id, data in discovered_devices.items():
@@ -2943,9 +2934,16 @@ async def onboard_gateway_children(
     if refresh_cloud:
         answer = await cloud.async_get_devices_list(force_update=True)
     cloud_devs = cloud.device_list
-    if answer is None and not cloud_devs:
-        return {"error": "cloud_unreachable", "gw_id": gw_id}
     if gw_id not in cloud_devs:
+        # Only a list that was just fetched can tell that the gateway is missing.
+        if answer is None:
+            return {"error": "cloud_unreachable", "gw_id": gw_id}
+        if answer != "ok":
+            # Without a valid token it was the credentials that were refused.
+            refused = (
+                "device_list_failed" if cloud.token_validate else "authentication_failed"
+            )
+            return {"error": refused, "gw_id": gw_id, "msg": answer}
         return {"error": "gateway_not_in_cloud", "gw_id": gw_id}
     children = gateway_children(gw_id, cloud_devs)
     if not children:

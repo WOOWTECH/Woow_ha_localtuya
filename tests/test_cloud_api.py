@@ -13,7 +13,16 @@ from aiohttp import web
 from custom_components.localtuya.config_flow import onboard_gateway_children
 from custom_components.localtuya.core.cloud_api import TuyaCloudApi
 
-from .real_ha import _CREATE_TASK, _RUNNING_LOOP, C1, running, settle
+from .real_ha import (
+    _CREATE_TASK,
+    _RUNNING_LOOP,
+    C1,
+    options_flow,
+    running,
+    settle,
+    submit,
+)
+from .test_flow_messages import text_of
 from .test_setup_screens import own_cloud
 
 USER_ID = "my-long-user-id"
@@ -32,6 +41,18 @@ NO_PERMISSION = {"success": False, "code": 28841002, "msg": "No permissions"}
 
 def ok(result):
     return {"success": True, "result": result}
+
+
+# JSON, but not what a token request is answered with.
+ODD_TOKENS = [
+    ["maintenance"],
+    {"success": True},
+    {"success": False},
+    ok([]),
+    ok({}),
+    ok({"access_token": None, "expire_time": 7200}),
+    ok({"access_token": "live-token", "expire_time": None}),
+]
 
 
 def all_answers():
@@ -94,11 +115,7 @@ async def test_a_web_page_at_startup_logs_no_user_id(
         answers[page_for] = PAGE
         data = own_cloud() | ACCOUNT
         async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
-            for _ in range(200):
-                if page_for in asked and not entry._background_tasks:
-                    break
-                await asyncio.sleep(0.01)
-            await settle(hass)
+            await cloud_asked(hass, entry, asked, page_for)
             assert entry.state.value == "loaded"
             gc.collect()  # a failed task reports itself when it is dropped
             await settle(hass)
@@ -106,14 +123,50 @@ async def test_a_web_page_at_startup_logs_no_user_id(
     secrets = [ACCOUNT[name] for name in ("client_id", "client_secret", "user_id")]
     assert not [secret for secret in [*secrets, "live-token"] if secret in caplog.text]
     assert "No usable answer from the cloud: ContentTypeError" in caplog.text
+    only_warning(caplog, "could not be reached")
+
+
+async def cloud_asked(hass, entry, asked, path):
+    """Wait until the connection that starts with the entry is done."""
+    for _ in range(200):
+        if path in asked and not entry._background_tasks:
+            break
+        await asyncio.sleep(0.01)
+    await settle(hass)
+
+
+def only_warning(caplog, words):
     warnings = [
         r.getMessage()
         for r in caplog.records
         if r.levelno >= logging.WARNING and "cloud_api" in r.name
     ]
-    assert len(warnings) == 1 and "could not be reached" in warnings[0], warnings
+    assert len(warnings) == 1 and words in warnings[0], warnings
     # Not even the ends of the user id, which start the other lines.
     assert USER_ID[:3] not in warnings[0] and USER_ID[-3:] not in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "path, reply, words",
+    [
+        (TOKEN, REFUSED, "Error 1010: token invalid"),
+        (DEVICES, NO_PERMISSION, "Error 28841002: No permissions"),
+        *((TOKEN, odd, "could not be reached") for odd in ODD_TOKENS),
+    ],
+)
+async def test_the_warning_at_startup_has_no_part_of_the_user_id(
+    tmp_path, monkeypatch, caplog, path, reply, words
+):
+    async with tuya_cloud(monkeypatch) as (answers, asked):
+        answers[path] = reply
+        data = own_cloud() | ACCOUNT
+        async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
+            await cloud_asked(hass, entry, asked, path)
+            assert entry.state.value == "loaded"
+            gc.collect()  # a failed task reports itself when it is dropped
+            await settle(hass)
+    assert "Traceback" not in caplog.text
+    only_warning(caplog, words)
 
 
 async def test_a_timeout_logs_no_user_id(monkeypatch, caplog):
@@ -139,7 +192,7 @@ async def test_an_expired_token_is_renewed_once_for_all(monkeypatch):
         assert sorted(asked) == sorted([TOKEN, SPECS, PROPERTIES, MODEL])
 
 
-@pytest.mark.parametrize("instead", [PAGE, REFUSED])
+@pytest.mark.parametrize("instead", [PAGE, REFUSED, *ODD_TOKENS])
 async def test_a_failed_renewal_is_not_repeated_by_those_who_waited(
     monkeypatch, instead
 ):
@@ -148,6 +201,7 @@ async def test_a_failed_renewal_is_not_repeated_by_those_who_waited(
         answers[TOKEN] = instead
         async with asyncio.timeout(5):
             assert await api.async_get_device_functions(C1) == {}
+        await asyncio.sleep(0.1)  # whoever still waits would ask now
         assert asked == [TOKEN]
 
         # The next attempt asks again.
@@ -194,7 +248,9 @@ async def test_only_what_did_not_answer_is_asked_again(monkeypatch, missing, ins
 
         # Still no answer: what is known already stays, also with a new list.
         asked.clear()
-        assert await api.async_get_devices_list(force_update=True) is None
+        # Fetched a moment ago, so it is not asked for again.
+        assert await api.async_get_devices_list(force_update=True) == "ok"
+        assert asked == []
         api.device_list[C1] = {"id": C1}
         assert await api.async_get_device_functions(C1) == part
         assert asked == [missing]
@@ -226,21 +282,56 @@ async def test_an_expired_subscription_is_an_answer(monkeypatch):
     "page_for, reply, error",
     [
         (TOKEN, PAGE, "cloud_unreachable"),
+        (TOKEN, ok([]), "cloud_unreachable"),
         (DEVICES, PAGE, "cloud_unreachable"),
-        (TOKEN, REFUSED, "gateway_not_in_cloud"),  # it was reached, and said no
+        (TOKEN, REFUSED, "authentication_failed"),
+        (DEVICES, NO_PERMISSION, "device_list_failed"),
         (DEVICES, ok([]), "gateway_not_in_cloud"),
     ],
 )
-async def test_adding_a_gateway_names_a_cloud_that_does_not_answer(
-    tmp_path, monkeypatch, page_for, reply, error
+@pytest.mark.parametrize("list_known", [False, True])
+async def test_adding_a_gateway_names_what_went_wrong_at_the_cloud(
+    tmp_path, monkeypatch, page_for, reply, error, list_known
 ):
-    async with tuya_cloud(monkeypatch) as (answers, _asked):
-        answers[page_for] = reply
+    async with tuya_cloud(monkeypatch) as (answers, asked):
+        if not list_known:  # else it worked at startup, and no longer does
+            answers[page_for] = reply
+        data = own_cloud() | ACCOUNT
+        async with running(
+            tmp_path, monkeypatch, data, language="zh-Hant"
+        ) as (hass, entry, _lan):
+            await cloud_asked(hass, entry, asked, TOKEN)
+            cloud = hass.data["localtuya"][entry.entry_id].cloud_data
+            assert bool(cloud.device_list) is list_known
+            answers[page_for] = reply
+            cloud._last_devices_update = 0
+            if page_for == TOKEN:
+                cloud._token_expire_time = 0
+
+            flow = await options_flow(hass, entry, "add_gateway")
+            await submit(hass, flow, {"host": "192.168.1.50", "gwId": "bfunknown"})
+            await settle(hass)
+            form = await hass.config_entries.options.async_configure(flow["flow_id"])
+            assert form["errors"] == {"base": error}, form
+            text = await text_of(hass, f"error.{error}", form)
+            if reply in (REFUSED, NO_PERMISSION):
+                assert f"Error {reply['code']}: {reply['msg']}" in text
+
+
+async def test_a_gateway_missing_from_a_list_just_fetched_is_not_in_the_cloud(
+    tmp_path, monkeypatch
+):
+    async with tuya_cloud(monkeypatch) as (_answers, asked):
         data = own_cloud() | ACCOUNT
         async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
-            runtime = hass.data["localtuya"][entry.entry_id]
+            await cloud_asked(hass, entry, asked, DEVICES)
+            asked.clear()
             result = await onboard_gateway_children(
-                hass, runtime, "192.168.1.50", "bfunknown", None
+                hass,
+                hass.data["localtuya"][entry.entry_id],
+                "192.168.1.50",
+                "bfunknown",
+                None,
             )
-            assert result == {"error": error, "gw_id": "bfunknown"}
-            await settle(hass)
+            assert result == {"error": "gateway_not_in_cloud", "gw_id": "bfunknown"}
+            assert asked == []
