@@ -178,7 +178,16 @@ class TuyaCloudApi:
                     ) as resp:
                         return await resp.json()
             except (aiohttp.ClientConnectionError, TimeoutError) as ex:
-                self._logger.debug(f"Failed to send request to tuya cloud: {ex}")
+                # The text of these errors can hold the URL, and that the user id.
+                self._logger.debug(
+                    "Failed to send request to tuya cloud: %s", type(ex).__name__
+                )
+                return False
+            except (aiohttp.ClientError, ValueError) as ex:  # e.g. a web page, not JSON
+                # Its text can hold the whole request: client id, token, signature.
+                self._logger.debug(
+                    "No usable answer from the cloud: %s", type(ex).__name__
+                )
                 return False
 
     async def async_get_access_token(self) -> str | None:

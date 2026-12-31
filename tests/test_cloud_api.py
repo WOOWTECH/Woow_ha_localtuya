@@ -1,0 +1,119 @@
+"""The user's own Tuya cloud account, over real HTTP to a local stand-in."""
+
+import asyncio
+import contextlib
+import gc
+import json
+import logging
+
+import aiohttp
+import pytest
+from aiohttp import web
+
+from custom_components.localtuya.core.cloud_api import TuyaCloudApi
+
+from .real_ha import _CREATE_TASK, _RUNNING_LOOP, C1, running, settle
+from .test_setup_screens import own_cloud
+
+USER_ID = "my-long-user-id"
+ACCOUNT = {"region": "us", "client_id": "my-client-id", "user_id": USER_ID}
+ACCOUNT |= {"client_secret": "my-client-secret", "no_cloud": False}
+
+TOKEN, DEVICES = "/v1.0/token", f"/v1.0/users/{USER_ID}/devices"
+SPECS = f"/v1.1/devices/{C1}/specifications"
+PROPERTIES = f"/v2.0/cloud/thing/{C1}/shadow/properties"
+MODEL = f"/v2.0/cloud/thing/{C1}/model"
+
+PAGE = "<html>"  # what a proxy or an outage sends instead of JSON
+REFUSED = {"success": False, "code": 1010, "msg": "token invalid"}
+NO_PERMISSION = {"success": False, "code": 28841002, "msg": "No permissions"}
+
+
+def ok(result):
+    return {"success": True, "result": result}
+
+
+def all_answers():
+    model = {"abilityId": 1, "code": "switch", "accessMode": "rw"}
+    model["typeSpec"] = {"type": "bool"}
+    return {
+        TOKEN: ok({"access_token": "live-token", "expire_time": 7200}),
+        DEVICES: ok([{"id": C1, "name": "Hall"}]),
+        SPECS: ok({"functions": [{"dp_id": 1, "code": "switch", "type": "Boolean"}]}),
+        PROPERTIES: ok({"properties": [{"dp_id": 1, "code": "switch", "value": True}]}),
+        MODEL: ok(
+            {"model": json.dumps({"services": [{"properties": [model]}]})},
+        ),
+    }
+
+
+@contextlib.asynccontextmanager
+async def tuya_cloud(monkeypatch):
+    """Yield (answers by path, the paths asked so far)."""
+    # The shared test harness replaces these once a test calls init().
+    monkeypatch.setattr(asyncio, "create_task", _CREATE_TASK)
+    monkeypatch.setattr(asyncio, "get_running_loop", _RUNNING_LOOP)
+    answers, asked = all_answers(), []
+
+    async def answer(request):
+        asked.append(request.path)
+        reply = answers[request.path]
+        if reply == PAGE:
+            return web.Response(text=PAGE, content_type="text/html")
+        return web.json_response(reply)
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", answer)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        port = runner.addresses[0][1]
+        real_init = TuyaCloudApi.__init__
+
+        def init(self, *args):
+            real_init(self, *args)
+            self._base_url = f"http://127.0.0.1:{port}"
+
+        monkeypatch.setattr(TuyaCloudApi, "__init__", init)
+        yield answers, asked
+    finally:
+        await runner.cleanup()
+
+
+# --------------------------------------------------------- nothing secret logged
+@pytest.mark.parametrize("page_for", [TOKEN, DEVICES])
+async def test_a_web_page_at_startup_logs_no_user_id(
+    tmp_path, monkeypatch, caplog, page_for
+):
+    caplog.set_level(logging.DEBUG)
+    async with tuya_cloud(monkeypatch) as (answers, asked):
+        answers[page_for] = PAGE
+        data = own_cloud() | ACCOUNT
+        async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
+            for _ in range(200):
+                if page_for in asked and not entry._background_tasks:
+                    break
+                await asyncio.sleep(0.01)
+            await settle(hass)
+            assert entry.state.value == "loaded"
+            gc.collect()  # a failed task reports itself when it is dropped
+            await settle(hass)
+    assert asked[-1] == page_for
+    secrets = [ACCOUNT[name] for name in ("client_id", "client_secret", "user_id")]
+    assert not [secret for secret in [*secrets, "live-token"] if secret in caplog.text]
+    assert "No usable answer from the cloud: ContentTypeError" in caplog.text
+
+
+async def test_a_timeout_logs_no_user_id(monkeypatch, caplog):
+    def refuse(self, url, **kwargs):
+        raise aiohttp.ConnectionTimeoutError(f"Connection timeout to host {url}")
+
+    caplog.set_level(logging.DEBUG)
+    async with tuya_cloud(monkeypatch):
+        api = TuyaCloudApi("us", "my-client-id", "my-client-secret", USER_ID)
+        assert await api.async_get_access_token() == "ok"
+        monkeypatch.setattr(aiohttp.ClientSession, "get", refuse)
+        assert await api.async_get_devices_list() is None
+    assert USER_ID not in caplog.text
+    assert "ConnectionTimeoutError" in caplog.text
