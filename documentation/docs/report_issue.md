@@ -2,7 +2,10 @@
 
 Report issues of woowtech home in [its own repository](https://github.com/WOOWTECH/Woow_ha_localtuya/issues){target=_blank}, not upstream.
 
-Whenever you write a bug report, it's incredibly helpful to include debug logs directly. Otherwise, we'll need to request them separately, prolonging the process. Please enable debug logs as shown and include them in your issue:
+Whenever you write a bug report, it's incredibly helpful to include debug logs directly. Otherwise, we'll need to request them separately, prolonging the process. Please enable debug logs as shown and include them in your issue.
+
+!!! warning
+    Issues are public. Debug logs and diagnostics contain device IDs, device names and the IP addresses of your home network. Read them first and replace these before you post, and never post a local key, a password or a cloud secret.
 
 
 ### Enable from the UI

@@ -23,7 +23,7 @@
 
 #### ZigBee Gateway
 !!! abstract ""
-    The ZigBee gateway isn't supposed to be added unless it has more features other than just being a hub. <br>
+    The ZigBee gateway isn't supposed to be added as a device unless it has more features other than just being a hub. In [relay mode](../usage/relay_mode.md) you enter the gateway once, and its sub-devices are added with it. <br>
     Otherwise, if you added them, you will encounter an error stating `no datapoints could be found`.
 
 <br>
