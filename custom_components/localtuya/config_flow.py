@@ -3103,7 +3103,9 @@ async def onboard_gateway_children(
         if answer != "ok":
             # Without a valid token it was the credentials that were refused.
             refused = (
-                "device_list_failed" if cloud.token_validate else "authentication_failed"
+                "device_list_failed"
+                if cloud.token_validate
+                else "authentication_failed"
             )
             return {"error": refused, "gw_id": gw_id, "msg": answer}
         return {"error": "gateway_not_in_cloud", "gw_id": gw_id}
