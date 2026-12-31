@@ -1,7 +1,7 @@
 # Add new devices    
 
 !!! Note "Before You Start"
-    You must have your device's `localkey` and `ID` to add your device to **LocalTuya**. The easiest way is to configure the Cloud API account in the integration.
+    You must have your device's `localkey` and `ID` to add your device to **LocalTuya**. The easiest way is to configure the Cloud API account in the integration. For the sub-devices of a gateway added in [relay mode](relay_mode.md) they are filled in for you.
 
     If you want to obtain the `id and localkey` without configuring the cloud API, good guides are available for <br>
     [TuyaAPI Setup](https://github.com/codetheweb/tuyapi/blob/master/docs/SETUP.md){target=_blank}, 
@@ -12,15 +12,15 @@
         Before adding any device, ensure that `Smart Life` and `Tuya Smart` apps are closed on your phones. Devices shouldn't be added to different local integrations as __some__ Tuya devices can only accept one local connection at a time.
 
 After setting up the integration, you can now manage your devices by `adding` or `editing` them.<br>
-Go to hub `Configure` (1) a menu will show up (2) Choose `Add new device`
+Go to hub `Configure` (a gear icon in newer Home Assistant versions) (1) a menu will show up (2) Choose `Add new device`
 { .annotate }
 
 1. ![](../images/configure.png)
-2. "The `Reconfigure existing device` option will appear if there are devices that have already been set up."<br><br> ![](../images/options.png)
+2. "The `Reconfigure existing device` option will appear if there are devices that have already been set up. The other options depend on the mode: relay mode has `Add or update a gateway` and `Remove a gateway`; the legacy mode has `Onboard a gateway and all its sub-devices (by IP)` and `Manage Cloud API account` instead."<br><br> ![](../images/options.png)
 
 
 !!! Note "Discovery"
-    By default, `LocalTuya` includes a discovery feature that scans for Tuya devices within the local network and lists them in the config flow. However, this function requires Home Assistant to be connected to the same network as the Tuya devices and to have the same subnets.
+    By default, `LocalTuya` includes a discovery feature that scans for Tuya devices within the local network and lists them in the config flow. However, this function requires Home Assistant to be connected to the same network as the Tuya devices and to have the same subnets. It listens on UDP ports 6666 and 6667 only, so devices that broadcast only on port 7000 (some `3.5` devices) are not listed.
 
 1. Selecting `Add new device` will display a new page with the listed discovered devices (1) <br> Select the device you wish to configure, then click on `Submit`.
     {.annotate}
@@ -40,7 +40,7 @@ Go to hub `Configure` (1) a menu will show up (2) Choose `Add new device`
         The device ID See [top note](#top).<br>`Automatically inserted if you choose a discovered device`
 
     ??? info "Local Key"
-        The localkey for the device. See [top note](#top) <br>`Automatically inserted if the cloud API is configured and the device is added to the account`
+        The localkey for the device. See [top note](#top) <br>`Automatically inserted if the cloud API is configured and the device is added to the account, or if it is a sub-device of a relay mode gateway`
 
     ??? info "(optional) Enable Debug"
         Device will send `Debug messages` in logs. `Use it if you have issues and want to track them` <br>
@@ -78,7 +78,7 @@ Go to hub `Configure` (1) a menu will show up (2) Choose `Add new device`
 
 #### Discover device entities automatically 
 !!! quote ""
-    Automatic setup is only supported for CloudAPI setup.<br>
+    Automatic setup needs the device's data from the cloud: relay mode or a cloud API setup.<br>
     Note: It's possible to tweak the entities config later after auto configure.
 
 <br>
@@ -114,7 +114,7 @@ Each platform has its unique configuration page with different sets of configura
 
     1. ![](../images/dps_list_ex.png)
     2. `DP 1` Switch 1 is `OFF` `[1st gang]` <br> `DP 2` Switch 2 is `OFF` `[2nd gang]` <br> `DP 7` Switch 1 Timer is `0` <br> `DP 8` Switch 2 Timer is `0` <br> <br> ![](../images/dps_list_ex.png)
-    3. `Code only shows if cloud setup`
+    3. `Code only shows with relay mode or a cloud setup`
 
     Most DP fields are optional, but the __ID__ is always required. For example, select the Switch platform and set the ID to 1. 
     This will configure a switch entity that controls the `first Gang switch`<br> <br>
@@ -127,7 +127,7 @@ Each platform has its unique configuration page with different sets of configura
     !!! info ""
         I unchecked `Finish configuring entities` and repeated `step 2` to add another `switch` entity that controls `ID 2` <- `2nd Gang switch` 
 
-4. After completing the addition of entities, check `Finish configuring entities` and submit to add your device and entities
+4. After completing the addition of entities, check `Finish configuring entities` and submit to add your device and entities. The box is already checked after the first entity, unless a number you typed in `Manual DPS` is not used by any entity yet. While it is checked, submitting saves and ignores the type chosen above it
 <br>
 
 #### Use saved template

@@ -1,5 +1,7 @@
 # Report an issue
 
+Report issues of woowtech home in [its own repository](https://github.com/WOOWTECH/Woow_ha_localtuya/issues){target=_blank}, not upstream.
+
 Whenever you write a bug report, it's incredibly helpful to include debug logs directly. Otherwise, we'll need to request them separately, prolonging the process. Please enable debug logs as shown and include them in your issue:
 
 
@@ -28,7 +30,7 @@ logger:
 ```
 
 ### Enable device debug.
-Then, edit the device that is showing problems and check the `Enable debugging for this device` (1)
+Then, edit the device that is showing problems and check `Enable debug (must be manually enabled in configuration.yaml too)` (1)
 {.annotate}
 
 1. ![](images/report_bug_enable_device_debug.png)

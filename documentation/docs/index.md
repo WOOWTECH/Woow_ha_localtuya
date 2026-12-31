@@ -16,7 +16,7 @@ LocalTuya is an [HomeAssistant](https://www.home-assistant.io/){target="_blank"}
     `LocalTuya` can be used independently of the cloud.
 
 [:material-file-document: Usage](usage/installation.md){.md-button}
-[:simple-homeassistantcommunitystore: Add repository to HACS](https://my.home-assistant.io/redirect/hacs_repository/?category=integration&repository=hass-localtuya&owner=xZetsubou){ target=_blank .md-button }
+[:material-download: Install (Traditional Chinese)](https://github.com/WOOWTECH/Woow_ha_localtuya#安裝){ target=_blank .md-button }
 
 
 ## Features
@@ -24,11 +24,12 @@ LocalTuya is an [HomeAssistant](https://www.home-assistant.io/){target="_blank"}
 - [Cloud API](cloud_api.md) `Optional - Only used to assist in the devices setup process`
 - [Relay mode](usage/relay_mode.md) `woowtech home build - set up gateways without a cloud project, using a name tag (Traditional Chinese)`
 - Supported Sub-devices: `Devices that function through gateways`
-- Auto-configure devices - *`Requires a cloud API setup`*
-- Automatic insertion - *`Requires a cloud API setup`*
+- Auto-configure devices - *`Requires relay mode or a cloud API setup`*
+- Automatic insertion - *`Requires relay mode or a cloud API setup`*
 - Devices discovery - *`Discovers Tuya devices on your network`* 
 
 ## Supported Platforms
+- Alarm Control Panel
 - Binary Sensor
 - Button
 - Climate
@@ -36,9 +37,12 @@ LocalTuya is an [HomeAssistant](https://www.home-assistant.io/){target="_blank"}
 - Fan
 - Humidifier
 - Light
+- Lock
 - Number
-- Selector
+- Remote
+- Select
 - Sensor
 - Siren
 - Switch
 - Vacuum
+- Water Heater

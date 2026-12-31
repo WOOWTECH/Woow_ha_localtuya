@@ -21,7 +21,7 @@ that can be used on automation or monitoring your device behaviour from [Develop
 
 
 Examples 
-=== "localtuya_states_update"
+=== "localtuya_status_update"
 
     ```yaml title=""
     # This will only triggers if status changed.
@@ -39,7 +39,7 @@ Examples
 === "localtuya_device_dp_triggered"
 
     ```yaml title=""
-    # This will always triggers if DP used.
+    # This triggers when the device reports exactly one DP, even if its value did not change.
     trigger:
       - platform: event
         event_type: localtuya_device_dp_triggered

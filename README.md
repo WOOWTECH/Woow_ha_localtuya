@@ -81,10 +81,19 @@ Tuya 網關通常只接受 1–3 個區網連線，所以同一台網關底下�
 2. 重新啟動 HA
 3. 確認整合名稱為「woowtech home」，新設定首先顯示網關裝置 ID、擁有者帳號、名稱標籤與區網 IP
 
-**HACS**
+**HACS（Home Assistant 2026.10 以前）**
 HACS → 右上角選單 → 自訂存放庫 → 貼上本倉庫網址，類別選 Integration。HACS 只能使用公開倉庫。下載時選發行版本（GitHub Releases），安裝後重新啟動 HA。需要 Home Assistant 2025.1.0 以上。
 
-**不要**再從 HACS 預設清單安裝「Local Tuya」。那是原版，會蓋掉本套件。
+**Marketplace（Home Assistant 2026.11 以上）**
+從 2026.11 起，Home Assistant 內建的 Marketplace 取代 HACS。以下照 Home Assistant 官方文件整理，**本套件還沒有實際試過**；按鈕寫的是官方文件的英文名稱，中文介面可能不同。
+1. 設定 → Marketplace（只有管理員看得到）。第一次打開會顯示風險提醒，接受後才能安裝。
+2. 右上角選 **Add from link**，貼上 `https://github.com/WOOWTECH/Woow_ha_localtuya`，選 **Add**。還沒連結 GitHub 帳號的話會先請您連結；有問類型（Type）就選 Integration，再選一次 **Add**。
+3. 在清單打開「woowtech home」，選 **Install**，看過版本後再選一次 **Install**。「修復」要求重新啟動時，請重新啟動 HA。
+
+- 之前用 HACS 安裝的，升級到 2026.11 後會自動轉到 Marketplace，不用重裝。之後的新版本出現在 設定 → 更新（要連結 GitHub 帳號才查得到），更新後要重新啟動 HA。
+- 要退回舊版本，請還原更新前的備份；官方文件說不要用 **Install another version** 退版。
+
+清單裡如果有「Local Tuya」，**不要**安裝。那是原版，會蓋掉本套件。
 
 ### 升級前請先看
 
@@ -194,7 +203,7 @@ Access Secret 能讀到這個 App 底下所有設備的金鑰，只能由管理�
 **每個案場：**
 1. 用 App 配對網關和子設備，**每台子設備都觸發一次**，例如開關一次、按一下、在感應器前走過
 2. 網關和 HA 在同一個網段，**建議兩者都走有線**
-3. woowtech home → 設定 → 「**以 IP 加入網關及其全部子設備（舊式）**」 → 輸入網關 IP；3.5 網關沒有廣播時，再補上虛擬 ID
+3. 設定 → 裝置與服務 → woowtech home → 設定（新版是齒輪圖示） → 「**以 IP 加入網關及其全部子設備（舊式）**」 → 輸入網關 IP；3.5 網關沒有廣播時，再補上虛擬 ID
 4. 等進度跑完，確認清單後按「傳送」
 
 HA 如果只靠 Wi-Fi 連線，延遲高時子設備可能時好時壞。
