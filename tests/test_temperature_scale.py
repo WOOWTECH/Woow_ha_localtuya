@@ -114,10 +114,11 @@ def test_an_incomplete_value_keeps_the_definitions_own_factor(left_out):
     assert sensor["scaling"] == 0.01
 
 
-@pytest.mark.parametrize("scale", [None, "", "1", [1]])
-def test_a_scale_that_is_no_number_keeps_the_definitions_own_factor(scale):
+@pytest.mark.parametrize("part", ["min", "max", "scale", "step", None])
+@pytest.mark.parametrize("bad", [None, "", "1", [1]])
+def test_a_value_that_is_not_numeric_keeps_the_definitions_own_factor(part, bad):
     dps_data = spec("3", "temp_current", 1, "value")
-    values = json.loads(dps_data["3"]["values"]) | {"scale": scale}
+    values = json.loads(dps_data["3"]["values"]) | {part: bad} if part else [bad]
     dps_data["3"]["values"] = json.dumps(values)
     (sensor,) = sensors_for("wsdcg", "temp_current", dps_data=dps_data)
     assert sensor["scaling"] == 0.01
