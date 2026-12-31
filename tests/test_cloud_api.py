@@ -10,6 +10,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 
+from custom_components.localtuya.config_flow import onboard_gateway_children
 from custom_components.localtuya.core.cloud_api import TuyaCloudApi
 
 from .real_ha import _CREATE_TASK, _RUNNING_LOOP, C1, running, settle
@@ -58,6 +59,8 @@ async def tuya_cloud(monkeypatch):
     async def answer(request):
         asked.append(request.path)
         reply = answers[request.path]
+        if request.path != TOKEN and request.headers["access_token"] != "live-token":
+            reply = REFUSED
         if reply == PAGE:
             return web.Response(text=PAGE, content_type="text/html")
         return web.json_response(reply)
@@ -103,6 +106,14 @@ async def test_a_web_page_at_startup_logs_no_user_id(
     secrets = [ACCOUNT[name] for name in ("client_id", "client_secret", "user_id")]
     assert not [secret for secret in [*secrets, "live-token"] if secret in caplog.text]
     assert "No usable answer from the cloud: ContentTypeError" in caplog.text
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno >= logging.WARNING and "cloud_api" in r.name
+    ]
+    assert len(warnings) == 1 and "could not be reached" in warnings[0], warnings
+    # Not even the ends of the user id, which start the other lines.
+    assert USER_ID[:3] not in warnings[0] and USER_ID[-3:] not in warnings[0]
 
 
 async def test_a_timeout_logs_no_user_id(monkeypatch, caplog):
@@ -117,6 +128,43 @@ async def test_a_timeout_logs_no_user_id(monkeypatch, caplog):
         assert await api.async_get_devices_list() is None
     assert USER_ID not in caplog.text
     assert "ConnectionTimeoutError" in caplog.text
+
+
+# ------------------------------------------------------------- an expired token
+async def test_an_expired_token_is_renewed_once_for_all(monkeypatch):
+    async with connected(monkeypatch) as (api, answers, asked):
+        api._token_expire_time = 0
+        assert "accessMode" in (await api.async_get_device_functions(C1))["1"]
+        assert asked[0] == TOKEN
+        assert sorted(asked) == sorted([TOKEN, SPECS, PROPERTIES, MODEL])
+
+
+@pytest.mark.parametrize("instead", [PAGE, REFUSED])
+async def test_a_failed_renewal_is_not_repeated_by_those_who_waited(
+    monkeypatch, instead
+):
+    async with connected(monkeypatch) as (api, answers, asked):
+        api._token_expire_time = 0
+        answers[TOKEN] = instead
+        async with asyncio.timeout(5):
+            assert await api.async_get_device_functions(C1) == {}
+        assert asked == [TOKEN]
+
+        # The next attempt asks again.
+        answers[TOKEN] = all_answers()[TOKEN]
+        assert "accessMode" in (await api.async_get_device_functions(C1))["1"]
+
+
+async def test_a_cancelled_renewal_is_taken_over(monkeypatch):
+    async with connected(monkeypatch) as (api, answers, asked):
+        api._token_expire_time = 0
+        first = asyncio.ensure_future(api.async_get_device_specifications(C1))
+        second = asyncio.ensure_future(api.async_get_device_specifications(C1))
+        while not api._token_lock.locked():
+            await asyncio.sleep(0)
+        first.cancel()
+        async with asyncio.timeout(5):
+            assert (await second)[1] == "ok"
 
 
 # ------------------------------------------------------ descriptions of a device
@@ -171,3 +219,28 @@ async def test_an_expired_subscription_is_an_answer(monkeypatch):
         asked.clear()
         assert await api.async_get_device_functions(C1) == known
         assert asked == []
+
+
+# ------------------------------------------------- adding a gateway without a list
+@pytest.mark.parametrize(
+    "page_for, reply, error",
+    [
+        (TOKEN, PAGE, "cloud_unreachable"),
+        (DEVICES, PAGE, "cloud_unreachable"),
+        (TOKEN, REFUSED, "gateway_not_in_cloud"),  # it was reached, and said no
+        (DEVICES, ok([]), "gateway_not_in_cloud"),
+    ],
+)
+async def test_adding_a_gateway_names_a_cloud_that_does_not_answer(
+    tmp_path, monkeypatch, page_for, reply, error
+):
+    async with tuya_cloud(monkeypatch) as (answers, _asked):
+        answers[page_for] = reply
+        data = own_cloud() | ACCOUNT
+        async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
+            runtime = hass.data["localtuya"][entry.entry_id]
+            result = await onboard_gateway_children(
+                hass, runtime, "192.168.1.50", "bfunknown", None
+            )
+            assert result == {"error": error, "gw_id": "bfunknown"}
+            await settle(hass)

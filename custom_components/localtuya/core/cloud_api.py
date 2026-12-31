@@ -12,6 +12,8 @@ import time
 DEVICES_UPDATE_INTERVAL = 300
 DEVICES_UPDATE_INTERVAL_FORCED = 10
 
+TOKEN_URL = "/v1.0/token?grant_type=1"
+
 TUYA_ENDPOINTS = {
     # Regions code
     "Central Europe Data Center": "eu",
@@ -99,6 +101,9 @@ class TuyaCloudApi:
         self._user_id = user_id
         self._access_token = ""
         self._token_expire_time: int = 0
+        self._token_lock = asyncio.Lock()
+        self._token_requests = 0  # answered or failed so far
+        self._token_result: str | None = None  # of the last one
 
         if region_code == "ea":
             self._base_url = "https://openapi-ueaz.tuyaus.com"
@@ -141,8 +146,8 @@ class TuyaCloudApi:
     async def async_make_request(self, method, url, body=None, headers={}):
         """Perform requests."""
         # obtain new token if expired.
-        if not self.token_validate and self._token_expire_time != -1:
-            if (res := await self.async_get_access_token()) and res != "ok":
+        if url != TOKEN_URL and not self.token_validate:
+            if (res := await self.async_get_access_token()) != "ok":
                 return self._logger.debug(f"Refresh Token failed due to: {res}")
 
         timestamp = str(int(time.time() * 1000))
@@ -193,19 +198,28 @@ class TuyaCloudApi:
                 return False
 
     async def async_get_access_token(self) -> str | None:
-        """Obtain a valid access token."""
+        """Obtain a valid access token.
+
+        Whoever calls while a request for one is under way waits and shares its
+        result, also when it failed. If it is cancelled, the next one asks.
+        """
+        requests = self._token_requests
+        async with self._token_lock:
+            if requests == self._token_requests:
+                self._token_result = await self._request_access_token()
+                self._token_requests += 1
+            return self._token_result
+
+    async def _request_access_token(self) -> str | None:
+        """Ask the cloud for a new access token."""
         # Reset access token
-        self._token_expire_time = -1
+        self._token_expire_time = 0
         self._access_token = ""
 
-        if not (
-            resp := await self.async_make_request("GET", "/v1.0/token?grant_type=1")
-        ):
-            self._token_expire_time = 0
+        if not (resp := await self.async_make_request("GET", TOKEN_URL)):
             return self._logger.debug(f"Failed to retrieve a valid token")
 
         if not resp["success"]:
-            self._token_expire_time = 0
             return f"Error {resp['code']}: {resp['msg']}"
 
         req_results = resp["result"]
@@ -216,7 +230,10 @@ class TuyaCloudApi:
         return "ok"
 
     async def async_get_devices_list(self, force_update=False) -> str | None:
-        """Obtain the list of devices associated to a user. - force_update will ignore last update check."""
+        """Obtain the list of devices associated to a user. - force_update will ignore last update check.
+
+        Returns "ok", what the cloud refused with, or None: no answer or too soon.
+        """
         interval = (
             DEVICES_UPDATE_INTERVAL_FORCED if force_update else DEVICES_UPDATE_INTERVAL
         )
@@ -231,7 +248,8 @@ class TuyaCloudApi:
                 "GET", url=f"/v1.0/users/{self._user_id}/devices"
             )
         ):
-            return self._logger.debug(f"Failed to retrieve a devices list")
+            self._logger.debug(f"Failed to retrieve a devices list")
+            return self._token_result if self._token_result != "ok" else None
 
         if not resp["success"]:
             return f"Error {resp['code']}: {resp['msg']}"
@@ -378,6 +396,11 @@ class TuyaCloudApi:
             return "device_list_failed", res
         if res:
             self._logger.info("Cloud API connection succeeded.")
+        else:
+            # Without the prefix of the other lines: it is part of the user id.
+            self._logger.logger.warning(
+                "Cloud API connection failed: the cloud could not be reached, or did not answer properly"
+            )
         return True, res
 
     @property

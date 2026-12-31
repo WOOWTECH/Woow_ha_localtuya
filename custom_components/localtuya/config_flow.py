@@ -1448,6 +1448,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             ):
                 # Saving would replace the name and entities it has now.
                 errors[CONF_DEVICE_ID] = "device_already_added"
+            if not self.editing_device and not user_input[CONF_DEVICE_ID]:
+                errors[CONF_DEVICE_ID] = "device_id_required"
         if user_input is not None and not errors:
             try:
                 self.device_data = user_input.copy()
@@ -1613,9 +1615,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 defaults.pop(CONF_PROTOCOL_VERSION)
                 if version := self._version_at(defaults[CONF_HOST]):
                     defaults[CONF_PROTOCOL_VERSION] = version
-            schema = schema_suggested_values(
-                options_schema(self.entities, platform_names), **defaults
-            )
+            schema = options_schema(self.entities, platform_names)
+            if self.use_template:  # nothing is stored yet that could be saved as one
+                schema = vol.Schema(
+                    {k: v for k, v in schema.schema.items() if k != EXPORT_CONFIG}
+                )
+            schema = schema_suggested_values(schema, **defaults)
         else:
             # user_in will restore input if an error occurred instead of clears all fields.
             user_in = user_input or {}
@@ -2934,9 +2939,12 @@ async def onboard_gateway_children(
     product_key = found.get("productKey") if found else None
 
     cloud = runtime.cloud_data
+    answer = "ok"
     if refresh_cloud:
-        await cloud.async_get_devices_list(force_update=True)
+        answer = await cloud.async_get_devices_list(force_update=True)
     cloud_devs = cloud.device_list
+    if answer is None and not cloud_devs:
+        return {"error": "cloud_unreachable", "gw_id": gw_id}
     if gw_id not in cloud_devs:
         return {"error": "gateway_not_in_cloud", "gw_id": gw_id}
     children = gateway_children(gw_id, cloud_devs)

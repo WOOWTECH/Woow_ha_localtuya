@@ -509,6 +509,27 @@ async def test_a_cleared_node_id_is_forgotten(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "language, words", [("en", "Fill in the device ID"), ("zh-Hant", "請填寫設備 ID")]
+)
+async def test_a_blank_device_id_is_pointed_out(tmp_path, monkeypatch, language, words):
+    lan_sees_gateway(monkeypatch)
+    async with running(
+        tmp_path,
+        monkeypatch,
+        one_gateway(),
+        language=language,
+        answer=nothing_known(True),
+    ) as (hass, entry, lan):
+        lan.state[NODE] = {"1": True}
+        connections = len(lan.sessions)
+        form = await by_hand(hass, entry, device_id="   ")
+        assert form["errors"] == {"device_id": "device_id_required"}, form
+        assert words in await text_of(hass, "error.device_id_required", form)
+        assert filled_in(as_sent(form))["friendly_name"] == "Kitchen"
+        assert len(lan.sessions) == connections
+
+
+@pytest.mark.parametrize(
     "language, words",
     [("en", "Reconfigure existing device"), ("zh-Hant", "重新設定已加入的設備")],
 )
@@ -607,6 +628,8 @@ async def test_a_name_with_a_slash_is_saved_as_a_template_and_read_back(
         form = await open_templates(hass, entry, lan)
         form = await submit(hass, form, {"templates": "Hall_1_2_3.yaml"})
         assert form["step_id"] == "configure_device", form
+        # Nothing is stored yet that could be saved as a template.
+        assert "export_config" not in as_sent(form)
         await save(hass, form, filled_in(as_sent(form)))
         stored = entry.data["devices"][NEW]
         assert stored["node_id"] == NODE
