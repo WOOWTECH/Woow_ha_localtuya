@@ -131,6 +131,8 @@
             "max_not_above_min": "The maximum has to be higher than the minimum.",
             "sensor_not_configuration": "Home Assistant does not accept sensors in the Configuration category. Choose None or Diagnostic.",
             "unit_without_number": "The device class you chose is not for numbers, so it cannot have a unit. Clear the unit, or choose another device class.",
+            "device_class_needs_date": "This device class needs a date or time, but the device only reports numbers and text, so the sensor would never show anything. Choose another device class, or leave it empty to show what the device reports.",
+            "angle_needs_degree": "The state class Measurement angle only works with the unit °. Enter ° as the unit, or choose another state class.",
             "manual_dps_invalid": "This contains something that is not a number. Enter only data point numbers, separated by commas or semicolons, for example 1,2.",
             "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list.",
             "verification_failed": "The ID, account or tag does not match.",

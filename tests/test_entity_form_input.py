@@ -1,9 +1,11 @@
 """Entity settings that would keep the entity from loading stop at the form."""
 
 import copy
+from contextlib import suppress
 from types import SimpleNamespace
 
 import pytest
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.data_entry_flow import InvalidData
 from homeassistant.helpers import entity_registry as er
 
@@ -14,6 +16,7 @@ from custom_components.localtuya.core.ha_entities import (
     gen_localtuya_entities,
 )
 from custom_components.localtuya.fan import LocalTuyaFan
+from custom_components.localtuya.sensor import LocalTuyaSensor
 
 from .real_ha import C1, running, settle, submit, two_gateways
 from .test_flow_messages import text_of
@@ -79,8 +82,24 @@ async def open_new_entity(hass, entry, platform):
         ("binary_sensor", {"entity_category": "config"}, "sensor_not_configuration"),
         (
             "sensor",
-            {"unit_of_measurement": "s", "device_class": "timestamp"},
+            {"unit_of_measurement": "s", "device_class": "enum"},
             "unit_without_number",
+        ),
+        ("sensor", {"device_class": "timestamp"}, "device_class_needs_date"),
+        (
+            "sensor",
+            {"device_class": "date", "unit_of_measurement": "s"},
+            "device_class_needs_date",
+        ),
+        (
+            "sensor",
+            {"unit_of_measurement": "kWh", "state_class": "measurement_angle"},
+            "angle_needs_degree",
+        ),
+        (
+            "sensor",
+            {"unit_of_measurement": "", "state_class": "measurement_angle"},
+            "angle_needs_degree",
         ),
     ],
 )
@@ -116,7 +135,7 @@ def test_refused(platform, typed, error):
         ("fan", {"fan_speed_control": "5", "fan_speed_min": 1, "fan_speed_max": 1}),
         ("fan", {"fan_speed_min": 1, "fan_speed_max": 0}),
         ("sensor", {"unit_of_measurement": "s", "device_class": "duration"}),
-        ("sensor", {"entity_category": "diagnostic", "device_class": "timestamp"}),
+        ("sensor", {"entity_category": "diagnostic", "device_class": "enum"}),
         ("number", {"entity_category": "config"}),
     ],
 )
@@ -164,6 +183,27 @@ async def test_the_defaults_of_every_platform_are_accepted(tmp_path, monkeypatch
             assert tidy_entity_input(platform, values) == (values, {}), platform
 
 
+@pytest.mark.parametrize("unit", [None, "°", "kWh"])
+def test_a_sensor_is_refused_exactly_when_it_cannot_show_a_state(unit):
+    """Home Assistant's own check of the state, for every choice in the form."""
+    unit = {"unit_of_measurement": unit} if unit else {}
+    for device_class in (None, *SensorDeviceClass):
+        for state_class in (None, *SensorStateClass):
+            entity = {"id": "2", "friendly_name": "Part", **unit}
+            entity |= {"device_class": device_class.value} if device_class else {}
+            entity |= {"state_class": state_class.value} if state_class else {}
+            _, errors = tidy_entity_input("sensor", entity)
+            config = two_gateways()["devices"][C1] | {"entities": [entity]}
+            sensor = LocalTuyaSensor(SimpleNamespace(hass=None), config, "2")
+            sensor.entity_id = "sensor.part"
+            shown = []
+            for value in (5, "5", "2026-12-31", "2026-12-31T08:00:00+00:00"):
+                sensor._state = value
+                with suppress(ValueError):
+                    shown.append(sensor.state)
+            assert bool(shown) is not bool(errors), entity
+
+
 # --------------------------------------------------------------- the real forms
 @pytest.mark.parametrize(
     ("language", "platform", "typed", "error", "words"),
@@ -183,6 +223,20 @@ async def test_the_defaults_of_every_platform_are_accepted(tmp_path, monkeypatch
             {"entity_category": "config"},
             "sensor_not_configuration",
             "請改選",
+        ),
+        (
+            "zh-Hant",
+            "sensor",
+            {"device_class": "timestamp"},
+            "device_class_needs_date",
+            "留空",
+        ),
+        (
+            "en",
+            "sensor",
+            {"device_class": "date"},
+            "device_class_needs_date",
+            "leave it empty",
         ),
     ],
 )
@@ -251,6 +305,50 @@ async def test_a_stored_bad_value_can_be_corrected(
         switch, entity = entry.data["devices"][C1]["entities"]
         assert switch["platform"] == "switch"
         assert (entity["id"], entity[field]) == ("2", good)
+
+
+@pytest.mark.skipif(
+    "measurement_angle" not in list(SensorStateClass),
+    reason="this Home Assistant does not offer the state class",
+)
+async def test_an_angle_needs_the_degree_sign(tmp_path, monkeypatch):
+    async with running(tmp_path, monkeypatch, two_gateways(), language="zh-Hant") as (
+        hass,
+        entry,
+        _lan,
+    ):
+        form, values = await open_new_entity(hass, entry, "sensor")
+        values |= {"state_class": "measurement_angle"}
+        form = await submit(hass, form, values)
+        assert form["errors"] == {"unit_of_measurement": "angle_needs_degree"}
+        assert "「°」" in await text_of(hass, "error.angle_needs_degree", form)
+        form = await submit(hass, form, values | {"unit_of_measurement": "°"})
+        assert form["step_id"] == "pick_entity_type", form
+
+
+async def test_a_stored_date_sensor_works_once_the_class_is_cleared(
+    tmp_path, monkeypatch
+):
+    data = two_gateways()
+    data["devices"][C1]["entities"].append(
+        {
+            "id": "2",
+            "platform": "sensor",
+            "friendly_name": "Part",
+            "device_class": "timestamp",
+        }
+    )
+    async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
+        form, values = await open_device(hass, entry)
+        form = await submit(hass, form, values)
+        form = await submit(hass, form, filled_in(as_sent(form)))  # the switch
+        values = filled_in(as_sent(form))
+        form = await submit(hass, form, values)
+        assert form["errors"] == {"device_class": "device_class_needs_date"}
+        values.pop("device_class")
+        done = await submit(hass, form, values)
+        assert done["type"] == "create_entry", done
+        assert "device_class" not in entry.data["devices"][C1]["entities"][1]
 
 
 async def test_home_assistant_itself_refuses_a_temperature_that_is_no_number(

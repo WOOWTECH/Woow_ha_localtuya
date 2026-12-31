@@ -145,6 +145,8 @@
             "max_not_above_min": "最大值要比最小值大。",
             "sensor_not_configuration": "Home Assistant 不接受把感測器放在「設定」分類。請改選「無」或「診斷」。",
             "unit_without_number": "您選的裝置類別不是用來顯示數字的，所以不能有測量單位。請清空測量單位，或改選別的裝置類別。",
+            "device_class_needs_date": "這個裝置類別只能顯示日期或時間，但設備回傳的是數字或文字，所以感測器會一直無法使用。請改選別的裝置類別；留空的話，會直接顯示設備回傳的內容。",
+            "angle_needs_degree": "狀態類別選「測量角度」時，測量單位只能是「°」。請把測量單位填成「°」，或改選別的狀態類別。",
             "manual_dps_invalid": "裡面有不是數字的內容。請只填資料點的數字，用逗號、頓號或分號分隔，例如 1,2。",
             "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
             "unknown": "發生未知的錯誤。\n{ex}",

@@ -66,6 +66,7 @@ from homeassistant.const import (
     CONF_TEMPERATURE_UNIT,
     CONF_UNIT_OF_MEASUREMENT,
     CONF_USERNAME,
+    DEGREE,
     EntityCategory,
 )
 
@@ -137,6 +138,7 @@ from .const import (
     CONF_RELAY_URL,
     CONF_RESET_DPIDS,
     CONF_SCENE_VALUES,
+    CONF_STATE_CLASS,
     CONF_SWING_HORIZONTAL_DP,
     CONF_SWING_HORIZONTAL_MODES,
     CONF_SWING_MODES,
@@ -2562,9 +2564,18 @@ def tidy_entity_input(platform: str, entity: dict) -> tuple[dict, dict]:
     if platform in ("sensor", "binary_sensor"):
         if entity.get(CONF_ENTITY_CATEGORY) == EntityCategory.CONFIG:
             errors[CONF_ENTITY_CATEGORY] = "sensor_not_configuration"
-    if platform == "sensor" and entity.get(CONF_UNIT_OF_MEASUREMENT):
-        if entity.get(CONF_DEVICE_CLASS) in NON_NUMERIC_DEVICE_CLASSES:
-            errors[CONF_UNIT_OF_MEASUREMENT] = "unit_without_number"
+    if platform == "sensor":
+        unit = entity.get(CONF_UNIT_OF_MEASUREMENT)
+        device_class = entity.get(CONF_DEVICE_CLASS)
+        if device_class == SensorDeviceClass.ENUM:
+            if unit:
+                errors[CONF_UNIT_OF_MEASUREMENT] = "unit_without_number"
+        elif device_class in NON_NUMERIC_DEVICE_CLASSES:
+            # They need a date object; a data point is a number or a text.
+            errors[CONF_DEVICE_CLASS] = "device_class_needs_date"
+        elif entity.get(CONF_STATE_CLASS) == "measurement_angle" and unit != DEGREE:
+            # By its value: Home Assistant 2025.1 does not have this state class.
+            errors[CONF_UNIT_OF_MEASUREMENT] = "angle_needs_degree"
     return entity, errors
 
 
