@@ -233,7 +233,7 @@
                     "manual_dps_strings": "（選填）手動輸入 DP，未自動偵測到時使用（以逗號分隔）",
                     "reset_dpids": "（選填）RESET 指令要送出的 DPID，設備開機後不回應狀態查詢時使用（以逗號分隔）",
                     "device_sleep_time": "（選填）設備休眠時間（秒）：用於回報狀態後就進入休眠的設備",
-                    "export_config": "將實體設定儲存為範本"
+                    "export_config": "將實體設定儲存為範本（這次只存範本，不儲存其他修改）"
                 }
             },
             "device_setup_method": {

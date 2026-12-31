@@ -80,7 +80,8 @@ class templates:
         fname = (
             config_name + ".yaml" if not config_name.endswith(".yaml") else config_name
         )
-        fname = fname.replace(" ", "_")
+        # A slash in the device's name is no folder.
+        fname = fname.replace(" ", "_").replace("/", "_").replace("\\", "_")
         template_dir = os.path.dirname(templates_dir.__file__)
         template_file = os.path.join(template_dir, fname)
 
