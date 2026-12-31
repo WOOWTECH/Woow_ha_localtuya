@@ -25,6 +25,7 @@
 """
 
 import json
+import unicodedata
 from .base import LocalTuyaEntity, CONF_DPS_STRINGS, CLOUD_VALUE, DPType
 from enum import Enum
 from homeassistant.const import (
@@ -139,6 +140,11 @@ def gen_localtuya_entities(localtuya_data: dict, tuya_category: str) -> list[dic
                         if code and code.lower() in dp_data.split():
                             entity[k] = dp_id
 
+                if ent_data.celsius_only and is_fahrenheit(
+                    entity.get(CONF_ID), dps_data
+                ):
+                    localtuya_entity_configs = {}
+
                 # Pull dp values from cloud. still unsure to apply this to all.
                 # This is due to the fact that some local values may not same with the values provided from cloud.
                 # For now, this is applied only to numbers values.
@@ -193,12 +199,32 @@ def parse_enum(dp_code: Enum) -> str:
 
 
 # Units of one quantity: a scale given for one of them is wrong for another.
-UNITS_APART = ({"ma", "a"}, {"mv", "v"}, {"w", "kw"}, {"wh", "kwh"})
+UNITS_APART = (
+    {"ma", "a"},
+    {"mv", "v"},
+    {"w", "kw"},
+    {"wh", "kwh"},
+    {"mm", "cm", "m"},
+    {"g", "kg"},
+)
+
+
+def plain_unit(unit) -> str:
+    """Letters and digits of a unit: "kW·h" is "kwh", and the one-character "℉"
+    (also "°F") is "f"."""
+    unit = unicodedata.normalize("NFKC", str(unit or "")).lower()
+    return "".join(char for char in unit if char.isalnum())
+
+
+def is_fahrenheit(dp: str, dps_data: dict) -> bool:
+    """Whether the cloud gives this number in Fahrenheit."""
+    values = json.loads((dps_data or {}).get(dp, {}).get("values") or "{}")
+    return isinstance(values, dict) and plain_unit(values.get("unit")) == "f"
 
 
 def is_other_unit(cloud_unit, unit) -> bool:
     """Whether the cloud's scale leads to another unit than the entity shows."""
-    pair = {str(cloud_unit).lower().replace("·", ""), str(unit).lower()}
+    pair = {plain_unit(cloud_unit), plain_unit(unit)}
     return len(pair) == 2 and any(pair <= units for units in UNITS_APART)
 
 

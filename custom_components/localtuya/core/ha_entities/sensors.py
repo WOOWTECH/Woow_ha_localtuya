@@ -186,6 +186,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.HUMIDITY_VALUE,
@@ -212,6 +213,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.TEMP_CURRENT_F,
@@ -240,6 +242,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.CO2_VALUE,
@@ -266,6 +269,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
     ),
     # CO Detector
@@ -308,6 +312,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.HUMIDITY_VALUE,
@@ -374,6 +379,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.CH2O_VALUE,
@@ -620,6 +626,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.HUMIDITY_VALUE,
@@ -651,6 +658,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.STATUS,
@@ -716,6 +724,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.CO2_VALUE,
@@ -1047,6 +1056,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.TEMP_CURRENT_F,
@@ -1144,6 +1154,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.VOC_VALUE,
@@ -1468,6 +1479,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.TEMP_CURRENT_F,
@@ -1504,6 +1516,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.HUMIDITY,
@@ -1584,6 +1597,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.TEMP_CURRENT_F,
@@ -1742,6 +1756,7 @@ SENSORS: dict[str, tuple[LocalTuyaEntity, ...]] = {
             device_class=SensorDeviceClass.TEMPERATURE,
             state_class=SensorStateClass.MEASUREMENT,
             custom_configs=localtuya_sensor(UnitOfTemperature.CELSIUS),
+            celsius_only=True,
         ),
         LocalTuyaEntity(
             id=DPCode.HUMIDITY,

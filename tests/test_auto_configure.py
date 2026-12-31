@@ -275,6 +275,8 @@ def test_a_read_only_number_follows_the_cloud():
         ("add_ele", "kW·h", 2, 0.01),
         ("add_ele", "", 3, 0.001),
         ("add_ele", "Wh", 0, 0.001),
+        ("cur_voltage", "mV", 0, 0.1),
+        ("cur_voltage", "V", 2, 0.01),
     ],
 )
 def test_a_scale_for_another_unit_is_not_used(code, unit, scale, expected):
@@ -291,3 +293,32 @@ def test_a_scale_for_another_unit_is_not_used(code, unit, scale, expected):
         "device_cloud_data": {"dps_data": {"18": entry}},
     }
     assert gen_localtuya_entities(data, "cz")[0]["scaling"] == expected
+
+
+@pytest.mark.parametrize(
+    "category, code, unit, scale, expected",
+    [
+        ("ywcgq", "liquid_depth", "cm", 0, 0.01),  # 235 is 2.35 m, not 235 m
+        ("ywcgq", "liquid_depth", "mm", 0, 0.01),
+        ("ywcgq", "liquid_depth", "㎝", 0, 0.01),
+        ("ywcgq", "liquid_depth", "m", 3, 0.001),
+        ("ywcgq", "installation_height", "mm", 0, 0.001),
+        ("ywcgq", "installation_height", "cm", 0, 0.001),
+        ("ywcgq", "installation_height", "m", 2, 0.01),
+        ("msp", "cat_weight", "g", 0, 0.1),
+        ("msp", "cat_weight", "kg", 2, 0.01),
+    ],
+)
+def test_a_length_or_weight_in_another_unit(category, code, unit, scale, expected):
+    """The definition's own factor, as before "value" numbers were read."""
+    values = {"min": 0, "max": 9000, "scale": scale, "step": 1, "unit": unit}
+    entry = {"code": code, "type": "value", "values": json.dumps(values)}
+    data = {
+        "friendly_name": "Tank",
+        "dps_strings": [f"18 ( code: {code} , value: 235 )"],
+        "device_cloud_data": {"dps_data": {"18": entry}},
+    }
+    (entity,) = gen_localtuya_entities(data, category)
+    assert entity["scaling"] == expected
+    if code == "installation_height" and unit != "m":
+        assert (entity["min_value"], entity["max_value"]) != (0, 9000)

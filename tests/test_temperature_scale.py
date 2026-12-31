@@ -31,6 +31,8 @@ CELSIUS = [
         )
     ),
 ]
+# Always °C, also before the others were corrected.
+FIXED = ("wk", "wsdcg")
 PERCENT = [
     *(
         (category, "humidity_value")
@@ -120,6 +122,19 @@ def test_fahrenheit_is_not_called_celsius(category):
     assert (celsius["id"], celsius["unit_of_measurement"]) == ("3", "°C")
     assert fahrenheit["id"] == "4"
     assert "unit_of_measurement" not in fahrenheit and "scaling" not in fahrenheit
+
+
+@pytest.mark.parametrize("unit", ["℉", "°F", "F"])
+@pytest.mark.parametrize("kind", ["Integer", "value", None])
+@pytest.mark.parametrize("category, code", [c for c in CELSIUS if c[0] not in FIXED])
+def test_a_number_in_fahrenheit_is_not_called_celsius(category, code, kind, unit):
+    """As before these definitions had a unit: the raw number, without one."""
+    dps_data = spec("3", code, 1, kind)
+    dps_data["3"]["values"] = dps_data["3"]["values"].replace("\\u2103", unit)
+    assert json.loads(dps_data["3"]["values"])["unit"] == unit
+    (sensor,) = sensors_for(category, code, dps_data=dps_data)
+    assert sensor["device_class"] == "temperature"
+    assert "unit_of_measurement" not in sensor and "scaling" not in sensor
 
 
 def test_a_thermostat_with_both_temperatures_keeps_one_sensor():
