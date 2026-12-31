@@ -806,6 +806,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         self._remove_gateway_id: str | None = None
         self._typed_key: tuple[str, str] | None = None
         self._confirm_callback = None
+        self._gateway_input: dict = {}
 
     def _relay_base_url(self) -> str:
         return relay_support.relay_url_of(self.config_entry.data)
@@ -1043,6 +1044,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     errors["base"] = "gateway_not_discovered"
 
             if not errors:
+                self._gateway_input = user_input
                 self._start_gateway_task(
                     self._async_onboard_gateway(host, gw_id, found)
                 )
@@ -1297,7 +1299,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             errors = {"base": (result or {}).get("error", "unknown")}
             return self.async_show_form(
                 step_id="add_gateway",
-                data_schema=ADD_GATEWAY_SCHEMA,
+                data_schema=schema_suggested_values(
+                    ADD_GATEWAY_SCHEMA, **self._gateway_input
+                ),
                 errors=errors,
                 description_placeholders={
                     "gw_id": (result or {}).get("gw_id", ""),
