@@ -16,7 +16,7 @@ Go to hub `Configure` (a gear icon in newer Home Assistant versions) (1) a menu 
 { .annotate }
 
 1. ![](../images/configure.png)
-2. "The `Reconfigure existing device` option will appear if there are devices that have already been set up. The other options depend on the mode: relay mode has `Add or update a gateway` and `Remove a gateway` instead of `Manage Cloud API account`."<br><br> ![](../images/options.png)
+2. "The `Reconfigure existing device` option will appear if there are devices that have already been set up. The other options depend on the mode: relay mode has `Add or update a gateway` and `Remove a gateway`; the legacy mode has `Onboard a gateway and all its sub-devices (by IP)` and `Manage Cloud API account` instead."<br><br> ![](../images/options.png)
 
 
 !!! Note "Discovery"

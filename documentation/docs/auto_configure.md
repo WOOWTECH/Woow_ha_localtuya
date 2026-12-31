@@ -17,6 +17,8 @@ By known the `category` we use that to get all the possible entities from stored
     1. Download `device` diagnostics `localtuya` from device page. (1) `file -> device_cloud_info`
     2. Or download `entry` diagnostics `note: It contains all devices data` (2) `file -> cloud_devices`
 
+    In [relay mode](usage/relay_mode.md) the cloud data is not kept over a restart, and downloading diagnostics does not fetch it. While the name tag is still on the gateway's name, choose `Add new device` in the options once (it can be closed again), then download.
+
     Inside downloaded `txt file`, in `cloud_data object` look for your `device_id -> dps_data` (3)
 
 1. ![](images/dev/device_diagnostics.png)
