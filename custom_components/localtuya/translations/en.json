@@ -123,6 +123,7 @@
             "gateway_not_in_cloud": "Gateway {gw_id} is not in the Cloud project device list. Check the data center and that the OEM app is linked to the project (Link My App).",
             "sub_device_silent": "The gateway returned no data for this sub-device. Check in the app that it is online, operate it once (a button on it, or the app), then submit again. If that does not help and you know them, type its data point numbers in the manual DPs field (for example 1,2) and submit: the device can then be added without data.",
             "gateway_not_proven": "This sub-device returned no data, and the gateway has not shown yet that the connection and its local key work. That has to work first. Check that the gateway has power, that the IP address is right and that the local key is the one from its latest pairing (options menu, \"Enter a gateway's new key by hand\"), then submit again.",
+            "device_already_added": "This device is already set up. To change it, use \"Reconfigure existing device\" in the options menu. If it is not listed there, it belongs to another entry of this integration.",
             "manual_dps_invalid": "This contains something that is not a number. Enter only data point numbers, separated by commas or semicolons, for example 1,2.",
             "no_sub_devices": "Gateway {gw_id} has no Zigbee/BLE sub-devices in the cloud device list.",
             "verification_failed": "The ID, account or tag does not match.",

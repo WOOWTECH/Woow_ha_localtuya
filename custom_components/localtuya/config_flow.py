@@ -1438,6 +1438,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 if source and source.get(CONF_LOCAL_KEY)
             }
             user_input, errors = tidy_device_input(user_input, known_keys)
+            if not self.editing_device and any(
+                dev_id in entry.data.get(CONF_DEVICES, {})
+                for entry in self.hass.config_entries.async_entries(DOMAIN)
+            ):
+                # Saving would replace the name and entities it has now.
+                errors[CONF_DEVICE_ID] = "device_already_added"
         if user_input is not None and not errors:
             try:
                 self.device_data = user_input.copy()
