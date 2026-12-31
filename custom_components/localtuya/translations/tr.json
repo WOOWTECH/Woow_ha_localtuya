@@ -94,7 +94,7 @@
       },
       "configure_device": {
         "title": "Cihaz bağlantısını yapılandır",
-        "description": "woowtech home'nın cihaza bağlanabilmesi için cihazla ilgili tüm eksik bilgileri doldurun {for_device}.",
+        "description": "woowtech home'nın cihaza bağlanabilmesi için cihazla ilgili tüm eksik bilgileri doldurun {for_device}.{wait_note}",
         "data": {
           "friendly_name": "Cihaz Adı",
           "host": "IP Adresi",
@@ -130,7 +130,7 @@
       },
       "pick_entity_type": {
         "title": "Varlık türü seçimi",
-        "description": "Eklemek istediğiniz varlık türünü seçin.",
+        "description": "Eklemek istediğiniz varlık türünü seçin.{finish_note}",
         "data": {
           "platform_to_add": "Varlık türünü seçin",
           "no_additional_entities": "Varlık yapılandırmasını tamamla",

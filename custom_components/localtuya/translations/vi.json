@@ -95,7 +95,7 @@
             },
             "configure_device": {
                 "title": "Cấu hình kết nối thiết bị",
-                "description": "Cấu hình các thông tin thiết bị{for_device} còn thiếu (nếu có) để woowtech home có thể kết nối.",
+                "description": "Cấu hình các thông tin thiết bị{for_device} còn thiếu (nếu có) để woowtech home có thể kết nối.{wait_note}",
                 "data": {
                     "friendly_name": "Tên thiết bị",
                     "host": "Địa chỉ IP",
@@ -131,7 +131,7 @@
             },
             "pick_entity_type": {
                 "title": "Chọn loại thực thể",
-                "description": "Chọn loại thực thể bạn muốn thêm.",
+                "description": "Chọn loại thực thể bạn muốn thêm.{finish_note}",
                 "data": {
                     "platform_to_add": "Chọn thực thể",
                     "no_additional_entities": "Kết thúc cấu hình",

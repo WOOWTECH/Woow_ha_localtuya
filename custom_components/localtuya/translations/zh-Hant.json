@@ -209,7 +209,7 @@
             },
             "configure_device": {
                 "title": "設定設備連線",
-                "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}",
+                "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}{wait_note}",
                 "data": {
                     "friendly_name": "設備名稱",
                     "host": "IP 位址",
@@ -254,7 +254,7 @@
             },
             "pick_entity_type": {
                 "title": "選擇實體類型",
-                "description": "請選擇要新增的實體類型。",
+                "description": "請選擇要新增的實體類型。{finish_note}",
                 "data": {
                     "platform_to_add": "選擇實體類型",
                     "no_additional_entities": "完成實體設定",
@@ -570,6 +570,12 @@
         },
         "new_key_note": {
             "message": "注意：已從雲端取得新的本地金鑰（Local Key）"
+        },
+        "wait_note": {
+            "message": "按「傳送」後會連線到設備讀取資料點（DP）；設備沒有回應時，可能要等一分鐘左右，有時更久，請不要關閉這個視窗。"
+        },
+        "finish_note": {
+            "message": "勾選「完成實體設定」再按「傳送」，會儲存設備並結束，這一頁選的實體類型不會新增；不勾選則會繼續新增這個類型的實體。"
         },
         "auto_no_cloud": {
             "message": "這項功能目前需要先設定雲端 API"

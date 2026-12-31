@@ -221,13 +221,17 @@ def col_to_select(
         )
 
 
+# A local key or a cloud secret: dots, with the browser's button to look at it.
+# The form still gets the value, so sending it unchanged keeps it.
+SECRET_TEXT = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+
 CLOUD_CONFIGURE_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_REGION, default="eu"): col_to_select(
             TUYA_ENDPOINTS, translation_key="region"
         ),
         vol.Optional(CONF_CLIENT_ID): cv.string,
-        vol.Optional(CONF_CLIENT_SECRET): cv.string,
+        vol.Optional(CONF_CLIENT_SECRET): SECRET_TEXT,
         vol.Optional(CONF_USER_ID): cv.string,
         vol.Optional(CONF_USERNAME, default=DOMAIN): cv.string,
         vol.Required(CONF_NO_CLOUD, default=False): bool,
@@ -239,7 +243,7 @@ DEVICE_SCHEMA = vol.Schema(
         vol.Required(CONF_FRIENDLY_NAME): cv.string,
         vol.Required(CONF_HOST): cv.string,
         vol.Required(CONF_DEVICE_ID): cv.string,
-        vol.Required(CONF_LOCAL_KEY): cv.string,
+        vol.Required(CONF_LOCAL_KEY): SECRET_TEXT,
         vol.Required(CONF_PROTOCOL_VERSION, default="auto"): col_to_select(
             ["auto"] + sorted(SUPPORTED_PROTOCOL_VERSIONS),
             translation_key="protocol_version",
@@ -600,6 +604,11 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
     ):
         result = super()._relay_gateway_form(step_id, user_input, errors, placeholders)
         if not self._relay_data[CONF_GATEWAYS]:
+            error = (errors or {}).get("base")
+            # What answers at an address of the user's own may not be a key service.
+            about_address = error in ("invalid_relay_url", "network_error") or (
+                error == "upstream_error" and self._relay_url != DEFAULT_RELAY_URL
+            )
             # Optional at schema level so a legacy user can select that path
             # without dummy gateway values. clean_gateway_input still requires
             # all four values when the broker path is submitted.
@@ -618,7 +627,7 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
                                 vol.Optional(CONF_LEGACY_CLOUD, default=False): bool,
                             }
                         ),
-                        {"collapsed": True},
+                        {"collapsed": not about_address},
                     ),
                 }
             )
@@ -960,12 +969,24 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 else:
                     devices[dev_id] = dev.get(CONF_TUYA_IP, "")
 
+        schema = devices_schema(
+            devices, self.cloud_data.device_list, custom_label=add_manually
+        )
+        # Without a suggestion the browser picks the first of the list, often a
+        # gateway. Only a sub-device is surely none, so without one: by hand.
+        preselected = next(
+            (
+                option["value"]
+                for option in schema.schema[SELECTED_DEVICE].config["options"]
+                if allDevices.get(option["value"], {}).get(CONF_NODE_ID)
+            ),
+            CUSTOM_DEVICE,
+        )
+
         return self.async_show_form(
             step_id="add_device",
-            data_schema=devices_schema(
-                devices,
-                self.cloud_data.device_list,
-                custom_label=add_manually,
+            data_schema=schema_suggested_values(
+                schema, **{SELECTED_DEVICE: preselected}
             ),
             errors=errors,
             description_placeholders=placeholders,
@@ -1209,9 +1230,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Required(CONF_GATEWAY_ID): col_to_select(options),
-                vol.Required(CONF_LOCAL_KEY): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
+                vol.Required(CONF_LOCAL_KEY): SECRET_TEXT,
             }
         )
         return self.async_show_form(
@@ -1389,7 +1408,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
     async def async_step_configure_device(self, user_input=None):
         """Handle input of basic info."""
         errors = {}
-        placeholders = {}
+        placeholders = {"wait_note": ""}
         texts = await flow_texts(self.hass)
         dev_id = self.selected_device
         cloud_devs = self.cloud_data.device_list
@@ -1531,7 +1550,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             placeholders["for_device"] = for_device()
             if dev_id in cloud_devs:
                 cloud_local_key = cloud_devs[dev_id].get(CONF_LOCAL_KEY)
-                if defaults[CONF_LOCAL_KEY] != cloud_local_key:
+                if cloud_local_key and defaults[CONF_LOCAL_KEY] != cloud_local_key:
                     # Never the keys themselves: logs get shared.
                     _LOGGER.info("New local_key detected")
                     defaults[CONF_LOCAL_KEY] = cloud_devs[dev_id].get(CONF_LOCAL_KEY)
@@ -1539,7 +1558,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                         "new_key_note",
                         "NOTE: a new local_key has been retrieved using cloud API",
                     )
-                    placeholders = {"for_device": f"{for_device()}.\n{note}"}
+                    placeholders["for_device"] = f"{for_device()}.\n{note}"
             platform_names = {
                 entity.get(CONF_PLATFORM): await platform_name(
                     self.hass, entity.get(CONF_PLATFORM)
@@ -1579,7 +1598,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             if defaults[CONF_DEVICE_ID] in [cloud_devs, self.selected_device]:
                 dev_id = defaults[CONF_DEVICE_ID]
 
-            if dev_id is not None and dev_id in self.discovered_devices:
+            # After an error the form keeps what was typed: nobody would notice that
+            # a key shown as dots was replaced.
+            if not errors and dev_id in self.discovered_devices:
                 # Insert default values from discovery and cloud if present
                 device = self.discovered_devices.get(dev_id, {})
                 defaults[CONF_HOST] = device.get(CONF_TUYA_IP)
@@ -1587,13 +1608,18 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 defaults[CONF_PROTOCOL_VERSION] = device.get(CONF_TUYA_VERSION)
                 defaults[CONF_NODE_ID] = device.get(CONF_NODE_ID, None)
 
-            if dev_id in cloud_devs:
+            if not errors and dev_id in cloud_devs:
                 defaults[CONF_LOCAL_KEY] = cloud_devs[dev_id].get(CONF_LOCAL_KEY)
                 defaults[CONF_FRIENDLY_NAME] = cloud_devs[dev_id].get(CONF_NAME)
 
             schema = schema_suggested_values(DEVICE_SCHEMA, **defaults)
 
             placeholders["for_device"] = ""
+            # Only here does sending the form connect to the device.
+            placeholders["wait_note"] = "\n\n" + texts.get(
+                "wait_note",
+                "Submitting connects to the device to read its data points. If the device does not answer, this can take about a minute, sometimes longer; keep this window open.",
+            )
 
         return self.async_show_form(
             step_id="configure_device",
@@ -1690,6 +1716,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         # Add a checkbox that allows bailing out from config flow if at least one
         # entity has been added
         schema = PICK_ENTITY_SCHEMA
+        placeholders = {"finish_note": ""}
         if self.selected_platform is not None:
             # A ticked box wins over the type chosen above it, so leave it to the
             # user while a data point they typed themselves is not used yet.
@@ -1697,8 +1724,17 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             schema = schema.extend(
                 {vol.Required(NO_ADDITIONAL_ENTITIES, default=finish): bool}
             )
+            texts = await flow_texts(self.hass)
+            placeholders["finish_note"] = "\n\n" + texts.get(
+                "finish_note",
+                "With the box ticked, submitting saves the device and finishes without adding the type selected here; without the tick, you go on to add an entity of that type.",
+            )
 
-        return self.async_show_form(step_id="pick_entity_type", data_schema=schema)
+        return self.async_show_form(
+            step_id="pick_entity_type",
+            data_schema=schema,
+            description_placeholders=placeholders,
+        )
 
     async def async_step_choose_template(self, user_input=None):
         """Handle asking which templates to use"""
@@ -2174,7 +2210,7 @@ def options_schema(entities, platform_names: dict | None = None):
         {
             vol.Required(CONF_FRIENDLY_NAME): cv.string,
             vol.Required(CONF_HOST): cv.string,
-            vol.Required(CONF_LOCAL_KEY): cv.string,
+            vol.Required(CONF_LOCAL_KEY): SECRET_TEXT,
             vol.Required(CONF_PROTOCOL_VERSION, default="3.3"): col_to_select(
                 sorted(SUPPORTED_PROTOCOL_VERSIONS)
             ),
