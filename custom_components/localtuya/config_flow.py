@@ -1794,12 +1794,25 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
     async def async_step_choose_template(self, user_input=None):
         """Handle asking which templates to use"""
+        errors = {}
         if user_input is not None:
-            self.use_template = True
             filename = user_input.get(TEMPLATES)
-            _config = await self.hass.async_add_executor_job(
-                templates.import_config, filename
-            )
+            try:
+                _config = await self.hass.async_add_executor_job(
+                    templates.import_config, filename
+                )
+            except (
+                exceptions.HomeAssistantError,  # not YAML
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+            ) as ex:
+                _LOGGER.warning("Template %s cannot be used: %r", filename, ex)
+                errors[TEMPLATES] = "template_unusable"
+        if user_input is not None and not errors:
+            self.use_template = True
             dev_conf = self.device_data
             dev_conf[CONF_ENTITIES] = _config
             dev_conf[CONF_DPS_STRINGS] = self.dps_strings
@@ -1818,7 +1831,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         )
         return self.async_show_form(
             step_id="choose_template",
-            data_schema=schema,
+            data_schema=schema_suggested_values(schema, **(user_input or {})),
+            errors=errors,
             # hassfest rejects URLs inside translated strings, so the link is
             # passed as a placeholder -- the same pattern the other steps use.
             description_placeholders={"templates_info_url": TEMPLATES_INFO_URL},
