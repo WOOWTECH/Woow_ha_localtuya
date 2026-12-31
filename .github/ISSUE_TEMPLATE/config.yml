@@ -1,13 +1,15 @@
+# woowtech home is based on LocalTuya by rospogrigio and xZetsubou (credits: README.md).
+# Its members are sent to the pages of this repository, not to the upstream ones.
 blank_issues_enabled: false
 contact_links:
-#  - name: Feature Request
-#    url: https://github.com/xZetsubou/hass-localtuya/discussions
-#    about: If this isn't a bug instead open a discussions!.
+  - name: 使用說明（README）
+    url: https://github.com/WOOWTECH/Woow_ha_localtuya#readme
+    about: 安裝、更新、設定步驟和已知限制。Installation, updates, setup and known limits (Traditional Chinese).
 
-  - name: I have a question or need support
-    url: https://community.home-assistant.io/t/local-tuya-control-tuya-devices-locally-fork-from-localtuya/634334?u=umu_ugg
-    about: If you have any questions, feel free to ask in Home Assistant fourm or open a discussion
+  - name: 中繼模式說明：填 4 樣資料加入網關
+    url: https://github.com/WOOWTECH/Woow_ha_localtuya/blob/HEAD/documentation/docs/usage/relay_mode.md
+    about: 檢查沒通過、設備加不進來、額度用完時怎麼辦。受邀的測試戶還有疑問，請聯絡邀請您的人。
 
-  - name: Frequently Asked Questions
-    url: https://xzetsubou.github.io/hass-localtuya/faq/
-    about: Your answer may already be there
+  - name: 常見問題 / Frequently Asked Questions
+    url: https://github.com/WOOWTECH/Woow_ha_localtuya/blob/HEAD/documentation/docs/faq/index.md
+    about: 休眠設備、紅外線遙控器、網關和設備探索（英文）。Your answer may already be there.

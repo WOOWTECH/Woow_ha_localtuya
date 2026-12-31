@@ -6,13 +6,21 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this bug report!
+        謝謝您回報問題！這裡只處理 woowtech home（WOOWTECH/Woow_ha_localtuya），請不要拿到上游 LocalTuya 的論壇或倉庫詢問。
+
+        > **⚠️ 這個頁面是公開的，任何人都看得到。**
+        > 診斷資料和日誌裡有**設備 ID、設備名稱和家裡網路的 IP 位址**，診斷資料還有每把本地金鑰（Local Key）的前 3 個和後 3 個字元。**沒有改過的檔案請不要貼上來**：先用文字編輯器打開，把這些內容換成別的字（例如「設備 A」）。不會改的話就不要附，在回報裡寫「有診斷資料可以提供」就好。
+        > App 帳號、密碼、名稱標籤、完整的金鑰，以及看得到這些內容的截圖，任何時候都不要貼。
+
+        Thanks for taking the time to fill out this bug report! It is for woowtech home only; please do not take its problems to the upstream LocalTuya forum or repository.
+
+        **This page is public.** Diagnostics and logs contain device IDs, device names and the IP addresses of your home network; diagnostics also show the first and last 3 characters of each local key. Do not post them unedited: replace those parts first, or leave the files out and say that you have them. Never post your app account, passwords, name tag or a full local key, or a screenshot that shows them.
   - type: input
     id: lt-version
     attributes:
-      label: LocalTuya Version
-      description: The LocalTuya version that you're running. 
-      placeholder: ex. 3.2.5
+      label: woowtech home 版本 / Version
+      description: 設定 → 裝置與服務 → woowtech home 可以看到。The woowtech home version that you're running.
+      placeholder: ex. 2026.12.4+woow.7
     validations:
   - type: input
     id: ha-version
@@ -53,16 +61,20 @@ body:
     attributes:
       label: Relevant log output
       description: >
-          Please copy and paste any relevant log output. Home Assisstant -> Settings -> System -> Logs. * Search for tuya.
+          **貼上前，請先把設備 ID、名稱和 IP 位址換掉。** 設定 → 系統 → 記錄，搜尋 tuya，只貼相關的幾行。
 
-          Check [report an issue](https://xzetsubou.github.io/hass-localtuya/report_issue/)
+          Replace device IDs, names and IP addresses before you paste. Home Assistant -> Settings -> System -> Logs, search for tuya, and paste only the relevant lines.
+          [How to enable debug logs](https://github.com/WOOWTECH/Woow_ha_localtuya/blob/HEAD/documentation/docs/report_issue.md)
       render: shell
   - type: textarea
     attributes:
-      label: Diagnostics information.
-      placeholder: "drag-and-drop the diagnostics data file here (do not copy-and-paste the content)"
+      label: 診斷資料 / Diagnostics information
+      placeholder: "把改過的檔案拖到這裡，不要貼內容 / drag-and-drop the edited file here (do not copy-and-paste the content)"
       description: >-
-        If the issue is related to a device or the entry. 
-        [entry diagnostics](https://github.com/xZetsubou/hass-localtuya/assets/46300268/be7a70f9-86ce-4a39-9360-761426f96b9c).
+        **沒有改過的檔案請不要附上**：裡面有設備 ID、設備名稱和家裡網路的 IP 位址。可以不附，寫「有診斷資料可以提供」就好。
+
+        Do not attach the unedited file: it contains device IDs, device names and home IP addresses. You may leave it out and say that you have it.
+        Where to download it:
+        [entry diagnostics](https://github.com/WOOWTECH/Woow_ha_localtuya/blob/HEAD/documentation/docs/images/dev/entry_diagnostics.png)
         or
-        [device diagnostics](https://github.com/xZetsubou/hass-localtuya/assets/46300268/e37ddc4e-4d1c-4250-9a41-8217ecc3607d)
+        [device diagnostics](https://github.com/WOOWTECH/Woow_ha_localtuya/blob/HEAD/documentation/docs/images/dev/device_diagnostics.png).
