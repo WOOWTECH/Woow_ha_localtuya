@@ -285,10 +285,13 @@ def get_dp_values(
 
     # ENUM Values: range: list of values.
     if dp_values and dp_type == DPType.ENUM:
-        range_values = dp_values.get("range", [])
+        if not (range_values := dp_values.get("range")):
+            return
 
-        dp_values["min"] = range_values[0] if range_values else 0  # first value
-        dp_values["max"] = range_values[-1] if range_values else 0  # Last value
+        # The first and the last value, for the settings that take a number.
+        for key, value in (("min", range_values[0]), ("max", range_values[-1])):
+            if str(value).isdecimal():
+                dp_values[key] = int(value)
         dp_values["range"] = convert_list(range_values, req_info)
         return dp_values
 
