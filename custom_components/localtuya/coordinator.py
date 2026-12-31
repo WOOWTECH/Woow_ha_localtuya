@@ -5,6 +5,7 @@ import asyncio
 import copy
 import errno
 import logging
+import re
 import time
 from datetime import timedelta
 from typing import Any, NamedTuple
@@ -157,7 +158,11 @@ class TuyaDevice(TuyaListener, ContextualLogger):
         self._default_reset_dpids: list | None = None
         dev = self._device_config
         if reset_dps := dev.reset_dps:
-            self._default_reset_dpids = [int(id.strip()) for id in reset_dps.split(",")]
+            # Stored as it was typed once: a mistake must not stop the whole entry.
+            parts = [part.strip() for part in re.split("[,，、；;]", reset_dps)]
+            self._default_reset_dpids = [
+                int(part) for part in parts if re.fullmatch(r"\d{1,9}", part)
+            ]
 
         # This has to be done in case the device type is type_0d
         self.dps_to_request = {}

@@ -11,6 +11,7 @@ from importlib import import_module
 from functools import partial
 from typing import Any
 
+import aiohttp
 
 import homeassistant.helpers.config_validation as cv
 import homeassistant.helpers.device_registry as dr
@@ -736,7 +737,7 @@ class LocaltuyaConfigFlow(RelayGatewayMixin, ConfigFlow, domain=DOMAIN):
                     user_input[i] = ""
                 return await self._create_entry(user_input)
 
-            if not (errors := empty_cloud_fields(user_input)):
+            if not (errors := cloud_field_errors(user_input)):
                 cloud_api, res = await attempt_cloud_connection(user_input)
 
                 if not res:
@@ -858,7 +859,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
                 return self._update_entry(new_data, new_title=username)
 
-            if not (errors := empty_cloud_fields(user_input)):
+            if not (errors := cloud_field_errors(user_input)):
                 cloud_api, res = await attempt_cloud_connection(user_input)
 
                 if not res:
@@ -1207,7 +1208,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         target = relay_support.typed_key_targets(data).get(choice)
         if target is None:
             return self._gateway_key_form()
-        if len(key) != 16 or not (key.isascii() and key.isprintable()):
+        if not is_local_key(key):
             return self._gateway_key_form(choice, "invalid_key")
         if all(
             data[CONF_DEVICES][dev_id].get(CONF_LOCAL_KEY) == key
@@ -1367,9 +1368,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         errors = {}
         if user_input is not None:
             self.selected_device = user_input[SELECTED_DEVICE]
-            dev_conf = self.config_entry.data[CONF_DEVICES][self.selected_device]
+            dev_conf = self.config_entry.data[CONF_DEVICES].get(self.selected_device)
+            if dev_conf is None:
+                return self.async_abort(reason="device_removed")
             self.dps_strings = dev_conf.get(CONF_DPS_STRINGS, gen_dps_strings())
-            self.entities = dev_conf[CONF_ENTITIES]
+            # A copy: entities are added to it before anything is saved.
+            self.entities = copy.deepcopy(dev_conf[CONF_ENTITIES])
             return await self.async_step_configure_device()
 
         texts = await flow_texts(self.hass)
@@ -1419,12 +1423,20 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         texts = await flow_texts(self.hass)
         dev_id = self.selected_device
         cloud_devs = self.cloud_data.device_list
+        stored = self.config_entry.data[CONF_DEVICES].get(dev_id)
+        if self.editing_device and not self.use_template and stored is None:
+            return self.async_abort(reason="device_removed")
         if user_input is not None:
+            # A key that was stored or came from the cloud is not judged here, so
+            # that anything else about the device can still be changed.
+            known_keys = {
+                source[CONF_LOCAL_KEY]
+                for source in (stored, cloud_devs.get(dev_id))
+                if source and source.get(CONF_LOCAL_KEY)
+            }
+            user_input, errors = tidy_device_input(user_input, known_keys)
+        if user_input is not None and not errors:
             try:
-                manual_dps = parse_manual_dps(user_input.get(CONF_MANUAL_DPS))
-                user_input = {**user_input, CONF_MANUAL_DPS: manual_dps}
-                if not manual_dps:
-                    user_input.pop(CONF_MANUAL_DPS)
                 self.device_data = user_input.copy()
                 self.selected_device: str = dev_id or user_input.get(CONF_DEVICE_ID)
                 self.nodeID: str = self.nodeID or user_input.get(CONF_NODE_ID)
@@ -1510,8 +1522,6 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
 
                 return await self.async_step_device_setup_method()
                 # return await self.async_step_pick_entity_type()
-            except InvalidManualDps:
-                errors[CONF_MANUAL_DPS] = "manual_dps_invalid"
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except InvalidAuth:
@@ -1526,9 +1536,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     silent = "gateway_not_proven"
                 errors["base"] = SPECS_UNAVAILABLE if withheld else silent
             except (OSError, ValueError, pytuya.parser.DecodeError) as ex:
-                _LOGGER.debug("Unexpected exception: %s", ex)
+                _LOGGER.debug("Unexpected exception: %r", ex)
                 placeholders["ex"] = str(ex)
                 errors["base"] = "unknown"
+                if isinstance(ex, TimeoutError) or not str(ex):
+                    # Not the address: that would have been CannotConnect.
+                    errors["base"] = "device_no_answer"
             except Exception as ex:
                 _LOGGER.debug("Unexpected exception: %s", ex)
                 raise ex
@@ -1656,7 +1669,12 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             CONF_FRIENDLY_NAME: self.device_data.get(CONF_FRIENDLY_NAME),
         }
 
-        dev_data = gen_localtuya_entities(localtuya_data, category)
+        reason = SPECS_UNAVAILABLE
+        try:
+            dev_data = gen_localtuya_entities(localtuya_data, category)
+        except (ValueError, TypeError, KeyError, AttributeError) as ex:
+            _LOGGER.debug("Malformed specifications of %s: %r", dev_id, ex)
+            dev_data, reason = None, "invalid_metadata"
 
         # Process to add the device to localtuya HA Config.
         if dev_data:
@@ -1675,10 +1693,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                 "auto_not_found",
                 "Couldn't find your device in the cloud account you using",
             )
-        elif device_data.get(SPECS_UNAVAILABLE):
-            err_msg = texts.get(
-                f"reason_{SPECS_UNAVAILABLE}", ONBOARDING_FAILURES[SPECS_UNAVAILABLE]
-            )
+        elif reason != SPECS_UNAVAILABLE or device_data.get(SPECS_UNAVAILABLE):
+            err_msg = texts.get(f"reason_{reason}", ONBOARDING_FAILURES[reason])
             err_msg = err_msg.rstrip(".。")  # the step's text ends the sentence
         elif not category:
             err_msg = texts.get(
@@ -2132,6 +2148,7 @@ def devices_schema(
     """Create schema for devices step."""
     known_devices = {}
     devices = {}
+    rows = []
     for dev_id, dev_host in discovered_devices.items():
         dev_name = dev_id
         # when editing devices get INFOS from stored!.
@@ -2140,10 +2157,19 @@ def devices_schema(
         elif dev_id in cloud_devices_list.keys():
             dev_name = cloud_devices_list[dev_id][CONF_NAME]
 
-            known_devices[f"{dev_name} ({dev_host})"] = dev_id
+            rows.append((known_devices, f"{dev_name} ({dev_host})", dev_id))
             continue
 
-        devices[f"{dev_name} ({dev_host})"] = dev_id
+        rows.append((devices, f"{dev_name} ({dev_host})", dev_id))
+
+    labels = Counter(label for _, label, _ in rows)
+    for group, label, dev_id in rows:
+        if labels[label] > 1:
+            # The same name twice: the end of the ID tells them apart, or all of it.
+            short = f"{label} {dev_id[-6:]}"
+            taken = short in known_devices or short in devices
+            label = f"{label} {dev_id}" if taken else short
+        group[label] = dev_id
 
     known_devices = dict(sorted(known_devices.items()))
     devices = {**known_devices, **devices}
@@ -2306,6 +2332,38 @@ def parse_manual_dps(text: str | None) -> str:
     if any(len(part) > MAX_DP_DIGITS for part in parts):
         raise InvalidManualDps
     return ",".join(dict.fromkeys(parts))
+
+
+def tidy_device_input(user_input: dict, known_keys: set) -> tuple[dict, dict]:
+    """The connection form without stray spaces, and its errors by field.
+
+    `known_keys` are accepted whatever their length.
+    """
+    user_input, errors = dict(user_input), {}
+    for field in (CONF_HOST, CONF_DEVICE_ID, CONF_NODE_ID):
+        if isinstance(user_input.get(field), str):
+            user_input[field] = user_input[field].strip()
+    typed_key = user_input[CONF_LOCAL_KEY]
+    key = typed_key.strip()
+    if is_local_key(key) or typed_key not in known_keys:
+        user_input[CONF_LOCAL_KEY] = key
+        if not is_local_key(key) and key not in known_keys:
+            errors[CONF_LOCAL_KEY] = "invalid_key"
+    for field in (CONF_MANUAL_DPS, CONF_RESET_DPIDS):
+        try:
+            numbers = parse_manual_dps(user_input.get(field))
+        except InvalidManualDps:
+            errors[field] = "manual_dps_invalid"
+            continue
+        user_input[field] = numbers
+        if not numbers:
+            user_input.pop(field)
+    return user_input, errors
+
+
+def is_local_key(key: str) -> bool:
+    """Whether this can be a local key: 16 characters, none of them full-width."""
+    return len(key) == 16 and key.isascii() and key.isprintable()
 
 
 def merge_dps_manual_strings(manual_dps: list, dps_strings: list):
@@ -3201,13 +3259,16 @@ def remove_from_registries(
             dev_reg.async_update_device(device.id, remove_config_entry_id=entry_id)
 
 
-def empty_cloud_fields(user_input) -> dict[str, str]:
+def cloud_field_errors(user_input) -> dict[str, str]:
     """Form errors for the credentials that a cloud connection cannot do without."""
-    return {
-        field: "cloud_field_required"
-        for field in (CONF_CLIENT_ID, CONF_CLIENT_SECRET, CONF_USER_ID)
-        if not (user_input.get(field) or "").strip()
-    }
+    errors = {}
+    for field in (CONF_CLIENT_ID, CONF_CLIENT_SECRET, CONF_USER_ID):
+        value = user_input.get(field) or ""
+        if not value.strip():
+            errors[field] = "cloud_field_required"
+        elif not value.isascii():  # a request cannot be signed with it
+            errors[field] = "cloud_field_half_width"
+    return errors
 
 
 async def attempt_cloud_connection(user_input):
@@ -3219,7 +3280,14 @@ async def attempt_cloud_connection(user_input):
         user_input.get(CONF_USER_ID),
     )
 
-    msg, res = await cloud_api.async_connect()
+    try:
+        msg, res = await cloud_api.async_connect()
+    except (aiohttp.ClientError, ValueError) as ex:  # e.g. a web page, not JSON
+        _LOGGER.debug("No usable answer from the cloud: %r", ex)
+        res = None
+
+    if res is None:
+        return cloud_api, {"reason": "cloud_unreachable", "msg": ""}
 
     if res != "ok":
         return cloud_api, {"reason": msg, "msg": res}

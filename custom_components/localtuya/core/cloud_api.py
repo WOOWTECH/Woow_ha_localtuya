@@ -247,7 +247,8 @@ class TuyaCloudApi:
                 "GET", url=f"/v1.1/devices/{device_id}/specifications"
             )
         ):
-            return self._logger.debug(f"Failed to retrieve a device specifications")
+            self._logger.debug("Failed to retrieve a device specifications")
+            return {}, "no answer"
 
         if not resp["success"]:
             return {}, f"Error {resp['code']}: {resp['msg']}"
@@ -262,7 +263,8 @@ class TuyaCloudApi:
                 "GET", url=f"/v2.0/cloud/thing/{device_id}/shadow/properties"
             )
         ):
-            return self._logger.debug(f"Failed to retrieve a device properties")
+            self._logger.debug("Failed to retrieve a device properties")
+            return {}, "no answer"
 
         if not resp["success"]:
             return {}, f"Error {resp['code']}: {resp['msg']}"
@@ -279,7 +281,8 @@ class TuyaCloudApi:
                 "GET", url=f"/v2.0/cloud/thing/{device_id}/model"
             )
         ):
-            return self._logger.debug(f"Failed to retrieve a device data model")
+            self._logger.debug("Failed to retrieve a device data model")
+            return {}, "no answer"
 
         if not resp["success"]:
             return {}, f"Error {resp['code']}: {resp['msg']}"
@@ -303,7 +306,7 @@ class TuyaCloudApi:
             specs, query_props, query_model = await asyncio.gather(*get_data)
         except (Exception,) as ex:
             self._logger.debug(f"Failed to get DPS functions for {device_id} - {ex}")
-            return
+            return device_data
 
         if query_props[1] == "ok":
             device_data = {str(p["dp_id"]): p for p in query_props[0].get("properties")}
@@ -315,7 +318,7 @@ class TuyaCloudApi:
                     device_data[str(dp_id)] = func
         if query_model[1] == "ok":
             model_data = json.loads(query_model[0]["model"])
-            services = model_data.get("services", [{}])[0]
+            services = (model_data.get("services") or [{}])[0]
             properties = services.get("properties")
             for dp_data in properties if properties else {}:
                 refactored = {

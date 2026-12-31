@@ -161,15 +161,28 @@ async def test_an_address_that_cannot_be_reached(
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize("key, behaviour", [(OTHER_KEY, {}), (KEY1, {"mute": [None]})])
+@pytest.mark.parametrize("typed_version", ["same", "auto"])
+@pytest.mark.parametrize(
+    "key, behaviour",
+    [(OTHER_KEY, {}), (OTHER_KEY, {"refuses": "silent"}), (KEY1, {"mute": [None]})],
+)
 async def test_a_wifi_device_that_was_reached_is_not_called_unreachable(
-    tmp_path, monkeypatch, key, behaviour, version
+    tmp_path, monkeypatch, key, behaviour, version, typed_version
 ):
     async with LoopbackHub(key, version, {None: {}}, **behaviour) as hub:
-        async with lost_gateway(tmp_path, monkeypatch, hub) as (hass, entry):
-            form = await by_hand(hass, entry, version, node_id="")
+        async with lost_gateway(tmp_path, monkeypatch, hub, "zh-Hant") as (hass, entry):
+            asked = version if typed_version == "same" else "auto"
+            form = await by_hand(hass, entry, asked, node_id="")
             assert hub.connections
-            assert form["errors"]["base"] != "cannot_connect", form
+            if key == OTHER_KEY and asked == "3.3":
+                # It answers what it cannot read: "data unvalid", no data points.
+                assert form["errors"] == {"base": "empty_dps"}, form
+                return
+            assert form["errors"] == {"base": "device_no_answer"}, form
+            text = await text_of(hass, "error.device_no_answer", form)
+            for words in ("本地金鑰", "通訊協定版本", "「自動偵測」", "休眠"):
+                assert words in text
+            assert "未知" not in text and "確認 IP" not in text
 
 
 async def test_a_refusal_after_a_connection_is_not_called_unreachable(

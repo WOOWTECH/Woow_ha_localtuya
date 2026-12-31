@@ -7,6 +7,8 @@
         },
         "error": {
             "cloud_field_required": "Fill in this field. To go without the cloud, tick the box that disables the cloud API.",
+            "cloud_field_half_width": "Only half-width (ordinary) English letters, digits and symbols work here. Type it again.",
+            "cloud_unreachable": "The cloud could not be reached, or did not answer properly. Check this Home Assistant's internet connection, then try again later.",
             "authentication_failed": "Failed to authenticate.\n{msg}",
             "cannot_connect": "Cannot connect to device. Confirm the IP Address is correct then try again.",
             "device_list_failed": "Failed to retrieve device list.\n{msg}",
@@ -97,12 +99,16 @@
     "options": {
         "abort": {
             "already_configured": "This account has already been configured.",
+            "device_removed": "This device is no longer in the settings; it was probably just deleted. Close this window and open it again.",
             "entry_not_loaded": "woowtech home is not running at the moment, most likely because it is applying a change. Close this window, wait a few seconds and open it again. If it stays like this, check that the integration is enabled.",
             "device_success": "Device {dev_name} successfully {action}.",
             "no_entities": "Cannot remove all entities from a device.\nIf you want to delete a device: Browse to `Devices & services` menu, search for your device in `Devices` tab, click the 3 dots in the `Device info` frame, and press the `Delete` button."
         },
         "error": {
             "cloud_field_required": "Fill in this field. To go without the cloud, tick the box that disables the cloud API.",
+            "cloud_field_half_width": "Only half-width (ordinary) English letters, digits and symbols work here. Type it again.",
+            "cloud_unreachable": "The cloud could not be reached, or did not answer properly. Check this Home Assistant's internet connection, then try again later.",
+            "device_no_answer": "A device at this IP address accepted the connection but did not answer properly. Check that the local key is the one from its latest pairing and that the protocol version is right (choose Auto if you are not sure). The device may also be asleep or busy with another program: operate it once, close other programs that connect to it, then submit again.",
             "authentication_failed": "Failed to authenticate.\n{msg}",
             "cannot_connect": "Cannot connect to device. Confirm the IP Address is correct then try again.",
             "device_list_failed": "Failed to retrieve device list.\n{msg}",
