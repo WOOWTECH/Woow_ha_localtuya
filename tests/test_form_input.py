@@ -12,12 +12,14 @@ from aiohttp import web
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.localtuya import config_flow
+from custom_components.localtuya.core import helpers
 from custom_components.localtuya.core.cloud_api import TuyaCloudApi
 
 from .real_ha import (
     C1,
     C2,
     C3,
+    GW1,
     HOST1,
     KEY1,
     Discovery,
@@ -446,3 +448,205 @@ async def test_a_silent_cloud_does_not_stop_a_reachable_device(
         assert form.get("step_id") == "device_setup_method", form
         flow = hass.config_entries.options._progress[form["flow_id"]]
         assert flow.dps_strings == ["1 ( value: True )"]
+
+
+# ------------------------------------------------- corrected and known device IDs
+async def test_a_corrected_device_id_is_the_one_that_counts(tmp_path, monkeypatch):
+    def answer(path, gateway):
+        reply = nothing_known(True)(path, gateway)
+        reply["children"][1]["dps_data"] = SPEC
+        return reply
+
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(tmp_path, monkeypatch, one_gateway(), answer=answer) as (
+        hass,
+        entry,
+        lan,
+    ):
+        form = await open_add_device(hass, entry)
+        form = await submit(hass, form, {"selected_device": "..."})
+        typed = filled_in(as_sent(form)) | {
+            "friendly_name": "Kitchen",
+            "host": HOST1,
+            "device_id": NEW2,
+            "local_key": KEY1,
+            "protocol_version": "3.5",
+            "node_id": "a4c1ff",
+        }
+        form = await submit(hass, form, typed)
+        assert form["errors"] == {"base": "sub_device_silent"}, form
+        lan.state[NODE] = {"1": True}
+        form = await submit(hass, form, typed | {"device_id": NEW, "node_id": NODE})
+        assert form.get("step_id") == "device_setup_method", form
+        flow = hass.config_entries.options._progress[form["flow_id"]]
+        assert (flow.selected_device, flow.nodeID) == (NEW, NODE)
+        done = await submit(hass, form, {"next_step_id": "auto_configure_device"})
+        assert done["type"] == "create_entry", done
+        await settle(hass)
+        assert set(entry.data["devices"]) == {C1, NEW}
+        assert entry.data["devices"][NEW]["node_id"] == NODE
+
+
+async def test_a_cleared_node_id_is_forgotten(tmp_path, monkeypatch):
+    lan_sees_gateway(monkeypatch)
+    monkeypatch.setattr(Interface, "key_proven", True, raising=False)
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, _lan):
+        form = await by_hand(hass, entry)
+        assert form["errors"] == {"base": "sub_device_silent"}, form
+        typed = filled_in(as_sent(form))
+        del typed["node_id"]
+        form = await submit(hass, form, typed)
+        assert form["errors"] == {"base": "empty_dps"}, form
+
+
+@pytest.mark.parametrize(
+    "language, words",
+    [("en", "Reconfigure existing device"), ("zh-Hant", "重新設定已加入的設備")],
+)
+async def test_a_device_that_is_set_up_is_not_added_again(
+    tmp_path, monkeypatch, language, words
+):
+    lan_sees_gateway(monkeypatch)
+    async with running(
+        tmp_path,
+        monkeypatch,
+        one_gateway(),
+        language=language,
+        answer=nothing_known(True),
+    ) as (hass, entry, lan):
+        before = copy.deepcopy(dict(entry.data))
+        connections = len(lan.sessions)
+        form = await by_hand(hass, entry, device_id=f" {C1}")
+        assert form["errors"] == {"device_id": "device_already_added"}, form
+        assert words in await text_of(hass, "error.device_already_added", form)
+        assert await text_of(hass, "step.init.menu_options.edit_device", form) == words
+        assert filled_in(as_sent(form))["friendly_name"] == "Kitchen"
+        assert len(lan.sessions) == connections
+        assert entry.data == before
+
+
+# ------------------------------------------------------------- protocol "auto"
+async def test_auto_is_stored_as_the_version_of_the_running_gateway(
+    tmp_path, monkeypatch
+):
+    lan_sees_gateway(monkeypatch)
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, lan):
+        lan.state[NODE] = {"1": True}
+        form = await by_hand(hass, entry, "auto")
+        assert form.get("step_id") == "device_setup_method", form
+        flow = hass.config_entries.options._progress[form["flow_id"]]
+        assert flow.device_data["protocol_version"] == "3.5"
+
+
+@pytest.mark.parametrize(
+    "known, version",
+    [
+        ("connection", "3.5"),
+        ("broadcast", "3.4"),
+        ("sibling", "3.1"),
+        ("nothing", "3.3"),  # the form's own default, as for a new installation
+    ],
+)
+async def test_a_stored_auto_can_be_reconfigured(tmp_path, monkeypatch, known, version):
+    lan_sees_gateway(monkeypatch)
+    data = two_gateways()
+    data["devices"][C1]["protocol_version"] = "auto"
+    data["devices"][C2]["protocol_version"] = "3.1" if known == "sibling" else "auto"
+    async with running(tmp_path, monkeypatch, data) as (hass, entry, _lan):
+        if known != "connection":
+            hass.data["localtuya"][entry.entry_id].devices[HOST1]._interface = None
+            seen = {GW1: {"ip": HOST1, "version": "3.4"}}
+            discovery = hass.data["localtuya"]["discovery"]
+            discovery.devices = seen if known == "broadcast" else {}
+        form, values = await open_device(hass, entry)
+        assert values["protocol_version"] == version
+        assert entry.data["devices"][C1]["protocol_version"] == "auto"
+        await save(hass, form, values | {"friendly_name": "Porch"})
+        assert entry.data["devices"][C1]["protocol_version"] == version
+
+
+# ------------------------------------------------------------------- templates
+@pytest.fixture
+def template_dir(tmp_path, monkeypatch):
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    monkeypatch.setattr(helpers.templates_dir, "__file__", f"{folder}/__init__.py")
+    return folder
+
+
+async def open_templates(hass, entry, lan):
+    lan.state[NODE] = {"1": True}
+    form = await by_hand(hass, entry)
+    return await submit(hass, form, {"next_step_id": "choose_template"})
+
+
+async def test_a_name_with_a_slash_is_saved_as_a_template_and_read_back(
+    tmp_path, monkeypatch, template_dir
+):
+    lan_sees_gateway(monkeypatch)
+    async with running(
+        tmp_path, monkeypatch, one_gateway(), answer=nothing_known(True)
+    ) as (hass, entry, lan):
+        form, values = await open_device(hass, entry)
+        typed = {"friendly_name": "Hall 1/2\\3", "export_config": True}
+        done = await submit(hass, form, values | typed)
+        assert done["type"] == "create_entry", done
+        assert [f.name for f in template_dir.iterdir()] == ["Hall_1_2_3.yaml"]
+
+        form = await open_templates(hass, entry, lan)
+        form = await submit(hass, form, {"templates": "Hall_1_2_3.yaml"})
+        assert form["step_id"] == "configure_device", form
+        await save(hass, form, filled_in(as_sent(form)))
+        stored = entry.data["devices"][NEW]
+        assert stored["node_id"] == NODE
+        # A device's main entity has no name; it is not called "None".
+        assert not stored["entities"][0].get("friendly_name")
+
+
+BAD_TEMPLATES = {
+    "missing.yaml": None,
+    "empty.yaml": "",
+    "text.yaml": "just text",
+    "mapping.yaml": "switch:\n  id: 1\n  friendly_name: One\n",
+    "broken.yaml": "- switch: [",
+    "no_id.yaml": "- switch:\n    friendly_name: One\n",
+    "no_name.yaml": "- switch:\n    id: 1\n",
+    "odd_id.yaml": "- switch:\n    id: one\n    friendly_name: One\n",
+    "odd_type.yaml": "- swich:\n    id: 1\n    friendly_name: One\n",
+    "null.yaml": "- switch:\n",
+}
+
+
+async def test_an_unusable_template_is_said_and_another_can_be_chosen(
+    tmp_path, monkeypatch, template_dir
+):
+    good = "- switch:\n    id: 1\n    friendly_name: One\n"
+    (template_dir / "good.yaml").write_text(good)
+    lan_sees_gateway(monkeypatch)
+    async with running(
+        tmp_path,
+        monkeypatch,
+        one_gateway(),
+        language="zh-Hant",
+        answer=nothing_known(True),
+    ) as (hass, entry, lan):
+        form = await open_templates(hass, entry, lan)
+        for name, text in BAD_TEMPLATES.items():
+            if text is not None:
+                (template_dir / name).write_text(text)
+            form = await submit(hass, form, {"templates": name})
+            assert form["step_id"] == "choose_template", (name, form)
+            assert form["errors"] == {"templates": "template_unusable"}, name
+            assert filled_in(as_sent(form))["templates"] == name
+        text = await text_of(hass, "error.template_unusable", form)
+        assert "無法使用這個範本檔" in text
+        form = await submit(hass, form, {"templates": "good.yaml"})
+        assert form["step_id"] == "configure_device", form
+        await save(hass, form, filled_in(as_sent(form)))
+        entities = entry.data["devices"][NEW]["entities"]
+        assert [(e["id"], e["friendly_name"]) for e in entities] == [("1", "One")]
