@@ -228,7 +228,7 @@ class TuyaCloudApi:
             access_token = req_results["access_token"]
             if not access_token or not isinstance(access_token, str):
                 raise ValueError
-        except (AttributeError, KeyError, TypeError, ValueError):
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
             # Raised, it would make everyone who waits ask again.
             return self._logger.debug("The answer to the token request is unusable")
 
@@ -260,11 +260,18 @@ class TuyaCloudApi:
             self._logger.debug(f"Failed to retrieve a devices list")
             return self._token_result if self._token_result != "ok" else None
 
-        if not resp["success"]:
-            return f"Error {resp['code']}: {resp['msg']}"
+        try:
+            if not resp["success"]:
+                return f"Error {resp['code']}: {resp['msg']}"
 
-        self.device_list.update({dev["id"]: dev for dev in resp["result"]})
+            if not isinstance(resp["result"], list):
+                raise TypeError
+            devices = {dev["id"]: dev for dev in resp["result"]}
+        except (KeyError, TypeError):
+            # The devices known already stay.
+            return self._logger.debug("The answer to the device list is unusable")
 
+        self.device_list.update(devices)
         self._last_devices_update = int(time.time())
         return "ok"
 

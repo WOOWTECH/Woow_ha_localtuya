@@ -52,6 +52,18 @@ ODD_TOKENS = [
     ok({}),
     ok({"access_token": None, "expire_time": 7200}),
     ok({"access_token": "live-token", "expire_time": None}),
+    ok({"access_token": "live-token", "expire_time": float("inf")}),
+]
+
+# JSON, but not a list of devices.
+ODD_LISTS = [
+    ["maintenance"],
+    {"success": True},
+    {"success": False},
+    ok(None),
+    ok({}),
+    ok({"list": []}),
+    ok([{"id": "bfnew"}, "maintenance"]),
 ]
 
 
@@ -152,6 +164,7 @@ def only_warning(caplog, words):
         (TOKEN, REFUSED, "Error 1010: token invalid"),
         (DEVICES, NO_PERMISSION, "Error 28841002: No permissions"),
         *((TOKEN, odd, "could not be reached") for odd in ODD_TOKENS),
+        *((DEVICES, odd, "could not be reached") for odd in ODD_LISTS),
     ],
 )
 async def test_the_warning_at_startup_has_no_part_of_the_user_id(
@@ -221,6 +234,25 @@ async def test_a_cancelled_renewal_is_taken_over(monkeypatch):
             assert (await second)[1] == "ok"
 
 
+# --------------------------------------------------------- an unusable device list
+@pytest.mark.parametrize("instead", ODD_LISTS)
+async def test_an_unusable_device_list_keeps_the_devices_known(monkeypatch, instead):
+    async with connected(monkeypatch) as (api, answers, asked):
+        known = dict(api.device_list)
+        assert C1 in known
+        api._last_devices_update = 0
+        answers[DEVICES] = instead
+        assert await api.async_get_devices_list(force_update=True) is None
+        assert api.device_list == known
+        assert asked == [DEVICES]
+
+        # It does not count as an update: the next attempt asks again.
+        answers[DEVICES] = ok([{"id": "bfnew"}])
+        assert await api.async_get_devices_list(force_update=True) == "ok"
+        assert set(api.device_list) == {C1, "bfnew"}
+        assert asked == [DEVICES, DEVICES]
+
+
 # ------------------------------------------------------ descriptions of a device
 @contextlib.asynccontextmanager
 async def connected(monkeypatch):
@@ -284,6 +316,7 @@ async def test_an_expired_subscription_is_an_answer(monkeypatch):
         (TOKEN, PAGE, "cloud_unreachable"),
         (TOKEN, ok([]), "cloud_unreachable"),
         (DEVICES, PAGE, "cloud_unreachable"),
+        *((DEVICES, odd, "cloud_unreachable") for odd in ODD_LISTS),
         (TOKEN, REFUSED, "authentication_failed"),
         (DEVICES, NO_PERMISSION, "device_list_failed"),
         (DEVICES, ok([]), "gateway_not_in_cloud"),

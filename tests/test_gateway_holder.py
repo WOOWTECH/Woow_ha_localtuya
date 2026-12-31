@@ -22,6 +22,7 @@ from .real_ha import (
     C3,
     GW1,
     HOST1,
+    HOST2,
     Discovery,
     options_flow,
     running,
@@ -90,6 +91,18 @@ async def test_a_stored_auto_does_not_stop_the_gateway(
         await gateway.async_connect()
         assert gateway.connected
         assert lan.asked[1:] == [(HOST1, 3.4)]
+
+
+async def test_a_wifi_device_stored_with_auto_connects(tmp_path, monkeypatch):
+    data = two_gateways()
+    wifi = data["devices"][C3]
+    del wifi["node_id"], wifi["gateway_id"]
+    wifi["protocol_version"] = "auto"
+    data["devices"] = {C3: wifi}
+    async with running(tmp_path, monkeypatch, data) as (hass, entry, lan):
+        assert hass.data["localtuya"][entry.entry_id].devices[HOST2].connected
+        assert lan.asked == [(HOST2, 3.3)]
+        assert entry.data["devices"][C3]["protocol_version"] == "auto"
 
 
 async def test_an_entry_without_devices_does_not_stop_adding_one(tmp_path, monkeypatch):
