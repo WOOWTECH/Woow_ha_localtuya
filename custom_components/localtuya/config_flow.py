@@ -28,10 +28,12 @@ from homeassistant.helpers.selector import (
 import voluptuous as vol
 from homeassistant import exceptions
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.climate.const import HVACMode
 from homeassistant.components.cover import CoverDeviceClass
 from homeassistant.components.humidifier import HumidifierDeviceClass
 from homeassistant.components.number import NumberDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor.const import NON_NUMERIC_DEVICE_CLASSES
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.core import callback, HomeAssistant
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
@@ -43,8 +45,10 @@ from homeassistant.data_entry_flow import (
 )
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.const import (
+    CONF_BRIGHTNESS,
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
+    CONF_COLOR_TEMP,
     CONF_DEVICE_ID,
     CONF_DEVICES,
     CONF_ENTITIES,
@@ -58,8 +62,11 @@ from homeassistant.const import (
     CONF_DEVICE_CLASS,
     CONF_REGION,
     CONF_SCAN_INTERVAL,
+    CONF_SCENE,
     CONF_TEMPERATURE_UNIT,
+    CONF_UNIT_OF_MEASUREMENT,
     CONF_USERNAME,
+    DEGREE,
     EntityCategory,
 )
 
@@ -87,20 +94,42 @@ from .const import (
     ATTR_UPDATED_AT,
     CONF_ADD_DEVICE,
     CONF_ADD_GATEWAY,
+    CONF_ALARM_SUPPORTED_STATES,
+    CONF_BRIGHTNESS_LOWER,
+    CONF_BRIGHTNESS_UPPER,
     CONF_CLOUD_MODE,
+    CONF_COLOR,
     CONF_CONFIGURE_CLOUD,
+    CONF_DEFAULT_VALUE,
     CONF_DPS_STRINGS,
+    CONF_ECO_DP,
     CONF_EDIT_DEVICE,
     CONF_ENABLE_ADD_ENTITIES,
     CONF_ENABLE_DEBUG,
-    CONF_GATEWAY_ID,
+    CONF_FAN_ORDERED_LIST,
+    CONF_FAN_SPEED_CONTROL,
+    CONF_FAN_SPEED_DP,
+    CONF_FAN_SPEED_LIST,
+    CONF_FAN_SPEED_MAX,
+    CONF_FAN_SPEED_MIN,
     CONF_GATEWAYS,
+    CONF_GATEWAY_ID,
+    CONF_HUMIDIFIER_AVAILABLE_MODES,
+    CONF_HUMIDIFIER_MODE_DP,
+    CONF_HVAC_ACTION_SET,
+    CONF_HVAC_MODE_DP,
+    CONF_HVAC_MODE_SET,
     CONF_LEGACY_CLOUD,
     CONF_LOCAL_KEY,
     CONF_MANUAL_DPS,
     CONF_MODEL,
+    CONF_MODES,
+    CONF_MODE_DP,
     CONF_NODE_ID,
     CONF_NO_CLOUD,
+    CONF_OPTIONS,
+    CONF_PRESET_DP,
+    CONF_PRESET_SET,
     CONF_PRODUCT_KEY,
     CONF_PRODUCT_NAME,
     CONF_PROTOCOL_VERSION,
@@ -108,6 +137,12 @@ from .const import (
     CONF_RELAY_TAG,
     CONF_RELAY_URL,
     CONF_RESET_DPIDS,
+    CONF_SCENE_VALUES,
+    CONF_STATE_CLASS,
+    CONF_SWING_HORIZONTAL_DP,
+    CONF_SWING_HORIZONTAL_MODES,
+    CONF_SWING_MODES,
+    CONF_SWING_MODE_DP,
     CONF_TUYA_GWID,
     CONF_TUYA_IP,
     CONF_TUYA_VERSION,
@@ -1878,8 +1913,16 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
         errors = {}
         texts = await flow_texts(self.hass)
         if user_input is not None:
+            entity, errors = tidy_entity_input(
+                (
+                    self.current_entity[CONF_PLATFORM]
+                    if self.editing_device
+                    else self.selected_platform
+                ),
+                strip_dps_values(user_input, self.dps_strings),
+            )
+        if user_input is not None and not errors:
             if self.editing_device:
-                entity = strip_dps_values(user_input, self.dps_strings)
                 entity[CONF_ID] = self.current_entity[CONF_ID]
                 entity[CONF_PLATFORM] = self.current_entity[CONF_PLATFORM]
                 entity[CONF_ICON] = self.current_entity.get(CONF_ICON, "")
@@ -1907,8 +1950,8 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
                     new_data[CONF_DEVICES][dev_id] = self.device_data
                     return self._update_entry(new_data)
             else:
-                user_input[CONF_PLATFORM] = self.selected_platform
-                self.entities.append(strip_dps_values(user_input, self.dps_strings))
+                entity[CONF_PLATFORM] = self.selected_platform
+                self.entities.append(entity)
                 # new entity added. Let's check if there are more left...
                 user_input = None
                 if len(self.available_dps_strings()) == 0:
@@ -1919,7 +1962,9 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             schema = await platform_schema(
                 self.hass, self.current_entity[CONF_PLATFORM], self.dps_strings, False
             )
-            schema = schema_suggested_values(schema, **self.current_entity)
+            schema = schema_suggested_values(
+                schema, **(user_input if errors else self.current_entity)
+            )
             placeholders = {
                 "entity": texts.get("entity_with_dp", "entity with DP {dp}").format(
                     dp=int(self.current_entity[CONF_ID])
@@ -1934,6 +1979,7 @@ class LocalTuyaOptionsFlowHandler(RelayGatewayMixin, OptionsFlow):
             schema = await platform_schema(
                 self.hass, self.selected_platform, available_dps
             )
+            schema = schema_suggested_values(schema, **(user_input if errors else {}))
             placeholders = {
                 "entity": texts.get("an_entity", "an entity"),
                 "platform": await platform_name(self.hass, self.selected_platform),
@@ -2372,6 +2418,23 @@ def strip_dps_values(user_input, dps_strings):
     return stripped
 
 
+# The fields with one "key: value" per line, by platform.
+KEY_VALUE_FIELDS = {
+    "alarm_control_panel": (CONF_ALARM_SUPPORTED_STATES,),
+    "climate": (
+        CONF_HVAC_MODE_SET,
+        CONF_HVAC_ACTION_SET,
+        CONF_PRESET_SET,
+        CONF_FAN_SPEED_LIST,
+        CONF_SWING_MODES,
+        CONF_SWING_HORIZONTAL_MODES,
+    ),
+    "humidifier": (CONF_HUMIDIFIER_AVAILABLE_MODES,),
+    "light": (CONF_SCENE_VALUES,),
+    "select": (CONF_OPTIONS,),
+    "water_heater": (CONF_MODES,),
+}
+
 # The digits and separators a Chinese input method types.
 _TYPED_DPS = str.maketrans("０１２３４５６７８９，、；;", "0123456789,,,,")
 MAX_DP_DIGITS = 9
@@ -2415,6 +2478,105 @@ def tidy_device_input(user_input: dict, known_keys: set) -> tuple[dict, dict]:
         if not numbers:
             user_input.pop(field)
     return user_input, errors
+
+
+def tidy_entity_input(platform: str, entity: dict) -> tuple[dict, dict]:
+    """The settings of an entity with empty values tidied, and errors by field.
+
+    Refused is what keeps the entity from loading (the platform's constructor or
+    Home Assistant raises) or from ever showing a state; the rest is accepted.
+    """
+    entity, errors = dict(entity), {}
+
+    def lines(field: str, text_works: bool = False, reverse: bool = False):
+        """`field` holds "key: value" lines, or "a,b" where `text_works`."""
+        value = entity.get(field)
+        if isinstance(value, dict):
+            # Looked up by value: a list or lines within a line cannot be.
+            nested = any(isinstance(v, (dict, list)) for v in value.values())
+            if not (reverse and nested):
+                return
+        elif not value or (text_works and isinstance(value, str)):
+            return
+        errors[field] = "key_value_lines"
+
+    for field in KEY_VALUE_FIELDS.get(platform, ()):
+        if field in entity and not entity[field]:
+            entity[field] = {}
+
+    match platform:
+        case "alarm_control_panel":
+            lines(CONF_ALARM_SUPPORTED_STATES, text_works=True, reverse=True)
+
+        case "climate":
+            lines(CONF_HVAC_MODE_SET, reverse=True)
+            lines(CONF_HVAC_ACTION_SET, reverse=True)
+            preset_dp = entity.get(CONF_PRESET_DP)
+            # Modes Home Assistant does not know are added to the presets.
+            modes = entity.get(CONF_HVAC_MODE_SET)
+            adds_presets = (
+                (not preset_dp or preset_dp == entity.get(CONF_HVAC_MODE_DP))
+                and isinstance(modes, dict)
+                and any(str(mode).lower() not in HVACMode for mode in modes)
+            )
+            if preset_dp or entity.get(CONF_ECO_DP) or adds_presets:
+                lines(CONF_PRESET_SET, text_works=not adds_presets)
+            for dp, field in (
+                (CONF_FAN_SPEED_DP, CONF_FAN_SPEED_LIST),
+                (CONF_SWING_MODE_DP, CONF_SWING_MODES),
+                (CONF_SWING_HORIZONTAL_DP, CONF_SWING_HORIZONTAL_MODES),
+            ):
+                if entity.get(dp):
+                    lines(field, text_works=True)
+
+        case "fan":
+            speeds = entity.get(CONF_FAN_ORDERED_LIST) or ""
+            if entity.get(CONF_FAN_SPEED_CONTROL) and "," not in speeds:
+                # No speed at all is a division by zero.
+                if entity[CONF_FAN_SPEED_MAX] == entity[CONF_FAN_SPEED_MIN] - 1:
+                    errors[CONF_FAN_SPEED_MAX] = "max_not_above_min"
+
+        case "humidifier":
+            mode_dp = entity.get(CONF_HUMIDIFIER_MODE_DP)
+            lines(CONF_HUMIDIFIER_AVAILABLE_MODES, text_works=not mode_dp)
+
+        case "light":
+            if entity.get(CONF_SCENE):
+                lines(CONF_SCENE_VALUES, reverse=True)
+            if any(map(entity.get, (CONF_BRIGHTNESS, CONF_COLOR, CONF_COLOR_TEMP))):
+                if entity[CONF_BRIGHTNESS_UPPER] == entity[CONF_BRIGHTNESS_LOWER]:
+                    errors[CONF_BRIGHTNESS_UPPER] = "max_not_above_min"
+
+        case "number":
+            default = entity.get(CONF_DEFAULT_VALUE)
+            if isinstance(default, str) and not default.strip():
+                entity.pop(CONF_DEFAULT_VALUE)
+            elif default is not None:
+                try:
+                    int(float(default))
+                except (ValueError, OverflowError):
+                    errors[CONF_DEFAULT_VALUE] = "not_a_number"
+
+        case "water_heater":
+            if entity.get(CONF_MODE_DP):
+                lines(CONF_MODES, text_works=True)
+
+    if platform in ("sensor", "binary_sensor"):
+        if entity.get(CONF_ENTITY_CATEGORY) == EntityCategory.CONFIG:
+            errors[CONF_ENTITY_CATEGORY] = "sensor_not_configuration"
+    if platform == "sensor":
+        unit = entity.get(CONF_UNIT_OF_MEASUREMENT)
+        device_class = entity.get(CONF_DEVICE_CLASS)
+        if device_class == SensorDeviceClass.ENUM:
+            if unit:
+                errors[CONF_UNIT_OF_MEASUREMENT] = "unit_without_number"
+        elif device_class in NON_NUMERIC_DEVICE_CLASSES:
+            # They need a date object; a data point is a number or a text.
+            errors[CONF_DEVICE_CLASS] = "device_class_needs_date"
+        elif entity.get(CONF_STATE_CLASS) == "measurement_angle" and unit != DEGREE:
+            # By its value: Home Assistant 2025.1 does not have this state class.
+            errors[CONF_UNIT_OF_MEASUREMENT] = "angle_needs_degree"
+    return entity, errors
 
 
 def is_local_key(key: str) -> bool:
