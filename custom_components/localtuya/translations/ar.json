@@ -90,7 +90,7 @@
       },
       "configure_device": {
         "title": "تكوين اتصال الجهاز",
-        "description": "قم بتكوين أي تفاصيل جهاز {for_device} فارغة (إن وجدت) للسماح لـ woowtech home بالاتصال بالجهاز.",
+        "description": "قم بتكوين أي تفاصيل جهاز {for_device} فارغة (إن وجدت) للسماح لـ woowtech home بالاتصال بالجهاز.{wait_note}",
         "data": {
           "friendly_name": "اسم الجهاز",
           "host": "عنوان IP",
@@ -126,7 +126,7 @@
       },
       "pick_entity_type": {
         "title": "اختيار نوع الكيان",
-        "description": "اختر نوع الكيان الذي تريد إضافته.",
+        "description": "اختر نوع الكيان الذي تريد إضافته.{finish_note}",
         "data": {
           "platform_to_add": "اختر الكيان",
           "no_additional_entities": "الانتهاء من تكوين الكيانات",

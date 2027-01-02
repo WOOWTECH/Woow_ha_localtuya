@@ -4,8 +4,11 @@ The real protocol client talks to a simulated gateway on the loopback address.
 The live connection to the gateway is lost, so the flow opens one of its own.
 """
 
+import asyncio
 import contextlib
+import errno
 import json
+import socket
 import time
 
 import pytest
@@ -122,6 +125,87 @@ async def test_a_gateway_that_does_not_accept_connections(tmp_path, monkeypatch)
             assert time.monotonic() - started < 5
 
 
+async def refused(*args, **kwargs):
+    """A real connection to a port nobody listens on."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return await CONNECT("127.0.0.1", *args[1:], port=port, **kwargs)
+
+
+async def no_route(*args, **kwargs):
+    raise OSError(errno.EHOSTUNREACH, "No route to host")
+
+
+async def no_such_name(*args, **kwargs):
+    raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+
+async def no_answer(*args, **kwargs):
+    await asyncio.sleep(30)
+
+
+@pytest.mark.parametrize("version", ["3.3", "auto"])
+@pytest.mark.parametrize("node", ["", NODE])
+@pytest.mark.parametrize("connect", [refused, no_route, no_such_name, no_answer])
+async def test_an_address_that_cannot_be_reached(
+    tmp_path, monkeypatch, connect, node, version
+):
+    async with LoopbackHub(KEY1, "3.3") as hub:
+        async with lost_gateway(tmp_path, monkeypatch, hub, "zh-Hant") as (hass, entry):
+            monkeypatch.setattr(config_flow.pytuya, "connect", connect)
+            form = await by_hand(hass, entry, version, node_id=node)
+            assert form["errors"] == {"base": "cannot_connect"}, form
+            text = await text_of(hass, "error.cannot_connect", form)
+            assert "無法連線到設備" in text and "Errno" not in text
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("typed_version", ["same", "auto"])
+@pytest.mark.parametrize(
+    "key, behaviour",
+    [(OTHER_KEY, {}), (OTHER_KEY, {"refuses": "silent"}), (KEY1, {"mute": [None]})],
+)
+async def test_a_wifi_device_that_was_reached_is_not_called_unreachable(
+    tmp_path, monkeypatch, key, behaviour, version, typed_version
+):
+    async with LoopbackHub(key, version, {None: {}}, **behaviour) as hub:
+        async with lost_gateway(tmp_path, monkeypatch, hub, "zh-Hant") as (hass, entry):
+            asked = version if typed_version == "same" else "auto"
+            form = await by_hand(hass, entry, asked, node_id="")
+            assert hub.connections
+            if key == OTHER_KEY and asked == "3.3":
+                # It answers what it cannot read: "data unvalid", no data points.
+                assert form["errors"] == {"base": "empty_dps"}, form
+                return
+            assert form["errors"] == {"base": "device_no_answer"}, form
+            text = await text_of(hass, "error.device_no_answer", form)
+            for words in ("本地金鑰", "通訊協定版本", "「自動偵測」", "休眠"):
+                assert words in text
+            assert "未知" not in text and "確認 IP" not in text
+
+
+async def test_a_refusal_after_a_connection_is_not_called_unreachable(
+    tmp_path, monkeypatch
+):
+    """The address is right then; the device may allow one client only."""
+    async with LoopbackHub(KEY1, "3.3", {None: {}}, mute=[None]) as hub:
+        async with lost_gateway(tmp_path, monkeypatch, hub) as (hass, entry):
+            answers = [config_flow.pytuya.connect]
+
+            async def once(*args, **kwargs):
+                return await (answers.pop() if answers else refused)(*args, **kwargs)
+
+            async def nothing(self, cid=None):
+                return {}
+
+            monkeypatch.setattr(config_flow.pytuya, "connect", once)
+            monkeypatch.setattr(pytuya.TuyaProtocol, "detect_available_dps", nothing)
+            form = await by_hand(hass, entry, "auto", node_id="")
+            assert hub.connections == 1 and not answers
+            assert form["errors"] == {"base": "unknown"}, form
+
+
 def test_the_reason_in_the_gateway_summary():
     unanswered = GatewayNotProven()
     unanswered.__cause__ = TimeoutError()
@@ -129,6 +213,10 @@ def test_the_reason_in_the_gateway_summary():
     assert onboarding_failure_code(GatewayNotProven()) == "empty_dps"
     assert onboarding_failure_code(EmptyDpsList()) == "empty_dps"
     assert onboarding_failure_code(CannotConnect()) == "cannot_connect"
+    for cause, code in ((TimeoutError(), "timeout"), (OSError(), "cannot_connect")):
+        unreached = CannotConnect()
+        unreached.__cause__ = cause
+        assert onboarding_failure_code(unreached) == code
 
 
 async def test_a_cleared_field_stays_empty_after_an_error(tmp_path, monkeypatch):

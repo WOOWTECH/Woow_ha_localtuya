@@ -99,7 +99,7 @@
             },
             "configure_device": {
                 "title": "配置设备连接信息",
-                "description": "请填写缺失的设备信息{for_device}以便woowtech home连接到设备。",
+                "description": "请填写缺失的设备信息{for_device}以便woowtech home连接到设备。{wait_note}",
                 "data": {
                     "friendly_name": "设备名称",
                     "host": "设备IP地址",
@@ -135,7 +135,7 @@
             },
             "pick_entity_type": {
                 "title": "选择实体类型",
-                "description": "请选择你想要添加的实体类型。",
+                "description": "请选择你想要添加的实体类型。{finish_note}",
                 "data": {
                     "platform_to_add": "选择实体",
                     "no_additional_entities": "完成实体配置",

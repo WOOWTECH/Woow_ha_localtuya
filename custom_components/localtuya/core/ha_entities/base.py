@@ -54,6 +54,7 @@ class LocalTuyaEntity:
         state_class=None,
         custom_configs: dict[str, Any | tuple[Any, CLOUD_VALUE]] = {},
         condition_contains_any: list = None,
+        celsius_only: bool = False,
         **kwargs,
     ):
         # platform, name, icon, entity_category, device_class, *key
@@ -76,6 +77,9 @@ class LocalTuyaEntity:
         self.entity_configs = custom_configs
 
         self.contains_any = condition_contains_any
+
+        # Leave custom_configs out where the cloud gives the number in Fahrenheit.
+        self.celsius_only = celsius_only
 
         # Replace key with id if needed
         if kwargs.get("key", False):

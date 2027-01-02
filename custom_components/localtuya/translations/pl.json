@@ -94,7 +94,7 @@
             },
             "configure_device": {
                 "title": "Skonfiguruj łączność urządzenia",
-                "description": "Skonfiguruj wszystkie szczegóły urządzenia{for_device}, które są puste (jeśli istnieją), aby umożliwić woowtech home połączenie się z urządzeniem.",
+                "description": "Skonfiguruj wszystkie szczegóły urządzenia{for_device}, które są puste (jeśli istnieją), aby umożliwić woowtech home połączenie się z urządzeniem.{wait_note}",
                 "data": {
                     "friendly_name": "Nazwa Urządzenia",
                     "host": "Adres IP",
@@ -130,7 +130,7 @@
             },
             "pick_entity_type": {
                 "title": "Wybór typu encji",
-                "description": "Wybierz typ encji, którą chcesz dodać.",
+                "description": "Wybierz typ encji, którą chcesz dodać.{finish_note}",
                 "data": {
                     "platform_to_add": "Wybierz encję",
                     "no_additional_entities": "Zakończ konfigurowanie encji",

@@ -16,13 +16,14 @@
 #### IR Remotes
 !!! abstract ""
     Usually, the IR remote devices doesn't have DPS status, so if you encounter an error `no datapoints could be found` If the device information is incorrect, this won't work. <br>
-    you can ignore the handshake (which fails if no DPS is found) by adding __`0`__ in the manual DPS field.
+    you can ignore the handshake (which fails if no DPS is found) by adding __`0`__ in the manual DPS field. This needs the DPs from the cloud; without them, add the DP numbers as well, e.g. `0,201,202`. <br>
+    For a sub-device, __`0`__ marks it as write-only: its state is never read. Do not use it for devices that report a state.
 
 <br>
 
 #### ZigBee Gateway
 !!! abstract ""
-    The ZigBee gateway isn't supposed to be added unless it has more features other than just being a hub. <br>
+    The ZigBee gateway isn't supposed to be added as a device unless it has more features other than just being a hub. In [relay mode](../usage/relay_mode.md) you enter the gateway once, and its sub-devices are added with it. <br>
     Otherwise, if you added them, you will encounter an error stating `no datapoints could be found`.
 
 <br>

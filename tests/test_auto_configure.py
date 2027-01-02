@@ -1,3 +1,7 @@
+import json
+
+import pytest
+
 from . import *
 from custom_components.localtuya.core.ha_entities import (
     gen_localtuya_entities,
@@ -244,3 +248,77 @@ def test_sleeping_temperature_sensor_uses_product_temperature_dp():
     assert temperature["device_class"] == "temperature"
     assert temperature["unit_of_measurement"] == "°C"
     assert temperature["scaling"] == 0.01
+
+
+def test_a_read_only_number_follows_the_cloud():
+    """The cloud types it "value", in lower case, as in COVER_DEVICE_DATA. The
+    definition's own factor (0.01) is for when the cloud does not say."""
+    values = '{"type":"value","max":600,"min":-200,"scale":1,"step":1,"unit":"℃"}'
+    entry = {"code": "temp_current", "type": "value", "values": values}
+    data = {
+        "friendly_name": "Temperature sensor",
+        "dps_strings": ["1 ( code: temp_current , value: 235 )"],
+        "device_cloud_data": {"dps_data": {"1": entry}},
+    }
+    assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.1
+    entry["values"] = '{"type":"value","unit":"℃"}'
+    assert gen_localtuya_entities(data, "wsdcg")[0]["scaling"] == 0.01
+
+
+@pytest.mark.parametrize(
+    "code, unit, scale, expected",
+    [
+        ("cur_current", "mA", 0, 1),
+        ("cur_current", "A", 3, 1),  # 1234 is 1.234 A, and the entity shows mA
+        ("cur_power", "W", 1, 0.1),
+        ("cur_power", "kW", 3, 0.1),  # the definition's own factor
+        ("add_ele", "kW·h", 2, 0.01),
+        ("add_ele", "", 3, 0.001),
+        ("add_ele", "Wh", 0, 0.001),
+        ("cur_voltage", "mV", 0, 0.1),
+        ("cur_voltage", "V", 2, 0.01),
+    ],
+)
+def test_a_scale_for_another_unit_is_not_used(code, unit, scale, expected):
+    """1234 A or kWh instead of mA or Wh is worse than the definition's factor."""
+    values = {"type": "value", "min": 0, "max": 50000, "scale": scale, "step": 1}
+    entry = {
+        "code": code,
+        "type": "value",
+        "values": json.dumps(values | {"unit": unit}),
+    }
+    data = {
+        "friendly_name": "Plug",
+        "dps_strings": [f"18 ( code: {code} , value: 1234 )"],
+        "device_cloud_data": {"dps_data": {"18": entry}},
+    }
+    assert gen_localtuya_entities(data, "cz")[0]["scaling"] == expected
+
+
+@pytest.mark.parametrize(
+    "category, code, unit, scale, expected",
+    [
+        ("ywcgq", "liquid_depth", "cm", 0, 0.01),  # 235 is 2.35 m, not 235 m
+        ("ywcgq", "liquid_depth", "mm", 0, 0.01),
+        ("ywcgq", "liquid_depth", "㎝", 0, 0.01),
+        ("ywcgq", "liquid_depth", "m", 3, 0.001),
+        ("ywcgq", "installation_height", "mm", 0, 0.001),
+        ("ywcgq", "installation_height", "cm", 0, 0.001),
+        ("ywcgq", "installation_height", "m", 2, 0.01),
+        ("msp", "cat_weight", "g", 0, 0.1),
+        ("msp", "cat_weight", "kg", 2, 0.01),
+    ],
+)
+def test_a_length_or_weight_in_another_unit(category, code, unit, scale, expected):
+    """The definition's own factor, as before "value" numbers were read."""
+    values = {"min": 0, "max": 9000, "scale": scale, "step": 1, "unit": unit}
+    entry = {"code": code, "type": "value", "values": json.dumps(values)}
+    data = {
+        "friendly_name": "Tank",
+        "dps_strings": [f"18 ( code: {code} , value: 235 )"],
+        "device_cloud_data": {"dps_data": {"18": entry}},
+    }
+    (entity,) = gen_localtuya_entities(data, category)
+    assert entity["scaling"] == expected
+    if code == "installation_height" and unit != "m":
+        assert (entity["min_value"], entity["max_value"]) != (0, 9000)

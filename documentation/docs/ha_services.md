@@ -5,6 +5,7 @@
 | ----------- | ---------------------------------------------------------|-------------------------------------
 | `localtuya.reload`          |                                                 | Reload All `localtuya` entries
 | `localtuya.set_dp`          | `#!json {"data": {"device_id", "dp", "value"}}` | Set new value for one `DP` or multi 
+| `localtuya.update_dps`      | `#!json {"data": {"device_id", "dps"}}`         | Ask the device to report its current values. `dps` is an optional list, e.g. `[18, 19, 20]`
 | `localtuya.remote_add_code` | `#!json {"data": {"target", "device_name", "command_name", "base64", "head", "key" }}` | Manually add code into remote device. 
 
 

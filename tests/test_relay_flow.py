@@ -1287,7 +1287,7 @@ def test_every_flow_error_and_step_has_a_string(name):
     assert {"add_relay_gateway", "relay_gateway_confirm"} <= set(d["options"]["step"])
     assert "add_relay_gateway" in d["options"]["step"]["init"]["menu_options"]
     assert "onboard_gateway" in d["config"]["progress"]
-    assert "relay_already_configured" in d["config"]["abort"]
+    assert {"relay_already_configured", "already_in_progress"} <= set(d["config"]["abort"])
 
 
 def test_traditional_chinese_strings_use_the_agreed_wording():

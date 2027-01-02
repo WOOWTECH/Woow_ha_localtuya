@@ -3,10 +3,14 @@
     "config": {
         "abort": {
             "already_configured": "此帳號已經設定過了。",
+            "already_in_progress": "這個帳號正在設定中，可能是在另一個視窗。請關閉這個視窗，稍等一下，再看整合清單裡是否已經有了。",
             "relay_already_configured": "woowtech home 已經設定過了。要新增網關，請開啟此整合，選「設定」，再選「新增或更新網關」。",
             "device_updated": "設備設定已更新。"
         },
         "error": {
+            "cloud_field_required": "請填寫這一欄。如果不使用雲端，請勾選「停用雲端 API？」。",
+            "cloud_field_half_width": "這一欄只能用半形的英文字母、數字和符號，請重新輸入。",
+            "cloud_unreachable": "連不到雲端，或雲端沒有正確回應。請檢查這台 Home Assistant 的網路，稍後再試一次。",
             "verification_failed": "ID、帳號或標籤不符",
             "locked": "嘗試次數過多，請 15 分鐘後再試",
             "monthly_quota": "本月的共用額度已經用完，這次沒有連結網關，也沒有更改任何設定。已經設定好的設備在家裡照常使用。請在 {available} 之後再連結一次",
@@ -97,11 +101,16 @@
     "options": {
         "abort": {
             "already_configured": "此帳號已經設定過了。",
+            "device_removed": "這個設備已經不在設定裡，可能剛被刪除。請關閉這個視窗再重新開啟。",
             "entry_not_loaded": "woowtech home 目前沒有在執行，多半是正在套用剛才的變更。請關閉這個視窗，等幾秒再開啟。如果一直如此，請確認整合沒有被停用。",
             "device_success": "設備 {dev_name} 已成功處理（{action}）。",
             "no_entities": "無法移除設備的所有實體。\n如果要刪除設備：請前往 `裝置與服務` 選單，在 `裝置` 分頁找到您的設備，點選 `裝置資訊` 區塊中的三個點，再按 `刪除`。"
         },
         "error": {
+            "cloud_field_required": "請填寫這一欄。如果不使用雲端，請勾選「停用雲端 API？」。",
+            "cloud_field_half_width": "這一欄只能用半形的英文字母、數字和符號，請重新輸入。",
+            "cloud_unreachable": "連不到雲端，或雲端沒有正確回應。請檢查這台 Home Assistant 的網路，稍後再試一次。",
+            "device_no_answer": "這個 IP 位址的設備接受了連線，但沒有正確回應。請確認本地金鑰（Local Key）是最近一次配對之後的，通訊協定版本也正確（不確定時選「自動偵測」）。設備也可能正在休眠，或正忙著和其他程式連線：請操作一次設備、關閉其他會連到它的程式，再按一次「傳送」。",
             "verification_failed": "ID、帳號或標籤不符",
             "locked": "嘗試次數過多，請 15 分鐘後再試",
             "monthly_quota": "本月的共用額度已經用完，這次沒有連結網關，也沒有更改任何設定。已經設定好的設備在家裡照常使用。請在 {available} 之後再連結一次",
@@ -129,6 +138,16 @@
             "specs_unavailable": "雲端沒有提供這個設備的資料點（DP）：可能是雲端呼叫額度用完、雲端方案到期，或雲端暫時忙碌。請關閉這個視窗，5 分鐘後再選一次「新增設備」。",
             "sub_device_silent": "網關沒有回傳這個子設備的任何資料。請在 App 確認設備在線，操作一次設備（按設備上的按鈕，或用 App 操作），再按一次「傳送」。仍然不行、而且知道編號的話，請在手動輸入 DP 的欄位填入它的資料點編號（例如 1,2）再傳送，沒有資料也可以新增。",
             "gateway_not_proven": "這個子設備沒有回傳資料，網關也還沒有證明連線和本地金鑰（Local Key）可以用，要先解決這一點。請確認網關有電、IP 位址正確，而且金鑰是最近一次配對之後的（金鑰換過時，用設定選單的「手動輸入網關的新金鑰」更新），再按一次「傳送」。",
+            "device_id_required": "請填寫設備 ID。",
+            "device_already_added": "這個設備已經設定過了。要修改請用設定選單的「重新設定已加入的設備」；那裡沒有的話，它在這個整合的另一個項目裡。",
+            "template_unusable": "無法使用這個範本檔。請確認檔名正確、內容符合範本的格式，而且每個實體都有 id 和 friendly_name。",
+            "key_value_lines": "請每行只寫一組「鍵: 值」，中間用半形冒號加一個空格，例如 1: Low。不能用「-」開頭的清單，也不能把好幾組寫在同一行；每個值只能是一段文字、一個數字或 true／false。冒號兩邊各填什麼，請看欄位的說明。",
+            "not_a_number": "這裡只能填數字，不要加單位，例如 25。不需要的話請留空。",
+            "max_not_above_min": "最大值要比最小值大。",
+            "sensor_not_configuration": "Home Assistant 不接受把感測器放在「設定」分類。請改選「無」或「診斷」。",
+            "unit_without_number": "您選的裝置類別不是用來顯示數字的，所以不能有測量單位。請清空測量單位，或改選別的裝置類別。",
+            "device_class_needs_date": "這個裝置類別只能顯示日期或時間，但設備回傳的是數字或文字，所以感測器會一直無法使用。請改選別的裝置類別；留空的話，會直接顯示設備回傳的內容。",
+            "angle_needs_degree": "狀態類別選「測量角度」時，測量單位只能是「°」。請把測量單位填成「°」，或改選別的狀態類別。",
             "manual_dps_invalid": "裡面有不是數字的內容。請只填資料點的數字，用逗號、頓號或分號分隔，例如 1,2。",
             "no_sub_devices": "網關 {gw_id} 沒有 Zigbee/藍牙子設備",
             "unknown": "發生未知的錯誤。\n{ex}",
@@ -209,7 +228,7 @@
             },
             "configure_device": {
                 "title": "設定設備連線",
-                "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}",
+                "description": "請填寫空白的設備資料（如有），讓 woowtech home 能連線到設備。{for_device}{wait_note}",
                 "data": {
                     "friendly_name": "設備名稱",
                     "host": "IP 位址",
@@ -224,7 +243,7 @@
                     "manual_dps_strings": "（選填）手動輸入 DP，未自動偵測到時使用（以逗號分隔）",
                     "reset_dpids": "（選填）RESET 指令要送出的 DPID，設備開機後不回應狀態查詢時使用（以逗號分隔）",
                     "device_sleep_time": "（選填）設備休眠時間（秒）：用於回報狀態後就進入休眠的設備",
-                    "export_config": "將實體設定儲存為範本"
+                    "export_config": "將實體設定儲存為範本（這次只存範本，不儲存其他修改）"
                 }
             },
             "device_setup_method": {
@@ -254,7 +273,7 @@
             },
             "pick_entity_type": {
                 "title": "選擇實體類型",
-                "description": "請選擇要新增的實體類型。",
+                "description": "請選擇要新增的實體類型。{finish_note}",
                 "data": {
                     "platform_to_add": "選擇實體類型",
                     "no_additional_entities": "完成實體設定",
@@ -570,6 +589,12 @@
         },
         "new_key_note": {
             "message": "注意：已從雲端取得新的本地金鑰（Local Key）"
+        },
+        "wait_note": {
+            "message": "按「傳送」後會連線到設備讀取資料點（DP）；設備沒有回應時，可能要等一分鐘左右，有時更久，請不要關閉這個視窗。"
+        },
+        "finish_note": {
+            "message": "勾選「完成實體設定」再按「傳送」，會儲存設備並結束，這一頁選的實體類型不會新增；不勾選則會繼續新增這個類型的實體。"
         },
         "auto_no_cloud": {
             "message": "這項功能目前需要先設定雲端 API"
